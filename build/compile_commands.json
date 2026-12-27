@@ -1,0 +1,128 @@
+[
+{
+  "directory": "/home/cyberjuf/Projects/VanitySearch/build",
+  "command": "/usr/bin/g++-13 -I/home/cyberjuf/Projects/VanitySearch -g -std=c++17 -m64 -mssse3 -Wno-write-strings -fno-strict-aliasing -include cstdint -o CMakeFiles/vanitysearch_core.dir/Base58.cpp.o -c /home/cyberjuf/Projects/VanitySearch/Base58.cpp",
+  "file": "/home/cyberjuf/Projects/VanitySearch/Base58.cpp",
+  "output": "/home/cyberjuf/Projects/VanitySearch/build/CMakeFiles/vanitysearch_core.dir/Base58.cpp.o"
+},
+{
+  "directory": "/home/cyberjuf/Projects/VanitySearch/build",
+  "command": "/usr/bin/g++-13 -I/home/cyberjuf/Projects/VanitySearch -g -std=c++17 -m64 -mssse3 -Wno-write-strings -fno-strict-aliasing -include cstdint -o CMakeFiles/vanitysearch_core.dir/Bech32.cpp.o -c /home/cyberjuf/Projects/VanitySearch/Bech32.cpp",
+  "file": "/home/cyberjuf/Projects/VanitySearch/Bech32.cpp",
+  "output": "/home/cyberjuf/Projects/VanitySearch/build/CMakeFiles/vanitysearch_core.dir/Bech32.cpp.o"
+},
+{
+  "directory": "/home/cyberjuf/Projects/VanitySearch/build",
+  "command": "/usr/bin/g++-13 -I/home/cyberjuf/Projects/VanitySearch -g -std=c++17 -m64 -mssse3 -Wno-write-strings -fno-strict-aliasing -include cstdint -o CMakeFiles/vanitysearch_core.dir/Int.cpp.o -c /home/cyberjuf/Projects/VanitySearch/Int.cpp",
+  "file": "/home/cyberjuf/Projects/VanitySearch/Int.cpp",
+  "output": "/home/cyberjuf/Projects/VanitySearch/build/CMakeFiles/vanitysearch_core.dir/Int.cpp.o"
+},
+{
+  "directory": "/home/cyberjuf/Projects/VanitySearch/build",
+  "command": "/usr/bin/g++-13 -I/home/cyberjuf/Projects/VanitySearch -g -std=c++17 -m64 -mssse3 -Wno-write-strings -fno-strict-aliasing -include cstdint -o CMakeFiles/vanitysearch_core.dir/IntGroup.cpp.o -c /home/cyberjuf/Projects/VanitySearch/IntGroup.cpp",
+  "file": "/home/cyberjuf/Projects/VanitySearch/IntGroup.cpp",
+  "output": "/home/cyberjuf/Projects/VanitySearch/build/CMakeFiles/vanitysearch_core.dir/IntGroup.cpp.o"
+},
+{
+  "directory": "/home/cyberjuf/Projects/VanitySearch/build",
+  "command": "/usr/bin/g++-13 -I/home/cyberjuf/Projects/VanitySearch -g -std=c++17 -m64 -mssse3 -Wno-write-strings -fno-strict-aliasing -include cstdint -o CMakeFiles/vanitysearch_core.dir/IntMod.cpp.o -c /home/cyberjuf/Projects/VanitySearch/IntMod.cpp",
+  "file": "/home/cyberjuf/Projects/VanitySearch/IntMod.cpp",
+  "output": "/home/cyberjuf/Projects/VanitySearch/build/CMakeFiles/vanitysearch_core.dir/IntMod.cpp.o"
+},
+{
+  "directory": "/home/cyberjuf/Projects/VanitySearch/build",
+  "command": "/usr/bin/g++-13 -I/home/cyberjuf/Projects/VanitySearch -g -std=c++17 -m64 -mssse3 -Wno-write-strings -fno-strict-aliasing -include cstdint -o CMakeFiles/vanitysearch_core.dir/Point.cpp.o -c /home/cyberjuf/Projects/VanitySearch/Point.cpp",
+  "file": "/home/cyberjuf/Projects/VanitySearch/Point.cpp",
+  "output": "/home/cyberjuf/Projects/VanitySearch/build/CMakeFiles/vanitysearch_core.dir/Point.cpp.o"
+},
+{
+  "directory": "/home/cyberjuf/Projects/VanitySearch/build",
+  "command": "/usr/bin/g++-13 -I/home/cyberjuf/Projects/VanitySearch -g -std=c++17 -m64 -mssse3 -Wno-write-strings -fno-strict-aliasing -include cstdint -o CMakeFiles/vanitysearch_core.dir/Random.cpp.o -c /home/cyberjuf/Projects/VanitySearch/Random.cpp",
+  "file": "/home/cyberjuf/Projects/VanitySearch/Random.cpp",
+  "output": "/home/cyberjuf/Projects/VanitySearch/build/CMakeFiles/vanitysearch_core.dir/Random.cpp.o"
+},
+{
+  "directory": "/home/cyberjuf/Projects/VanitySearch/build",
+  "command": "/usr/bin/g++-13 -I/home/cyberjuf/Projects/VanitySearch -g -std=c++17 -m64 -mssse3 -Wno-write-strings -fno-strict-aliasing -include cstdint -o CMakeFiles/vanitysearch_core.dir/SECP256K1.cpp.o -c /home/cyberjuf/Projects/VanitySearch/SECP256K1.cpp",
+  "file": "/home/cyberjuf/Projects/VanitySearch/SECP256K1.cpp",
+  "output": "/home/cyberjuf/Projects/VanitySearch/build/CMakeFiles/vanitysearch_core.dir/SECP256K1.cpp.o"
+},
+{
+  "directory": "/home/cyberjuf/Projects/VanitySearch/build",
+  "command": "/usr/bin/g++-13 -I/home/cyberjuf/Projects/VanitySearch -g -std=c++17 -m64 -mssse3 -Wno-write-strings -fno-strict-aliasing -include cstdint -o CMakeFiles/vanitysearch_core.dir/Timer.cpp.o -c /home/cyberjuf/Projects/VanitySearch/Timer.cpp",
+  "file": "/home/cyberjuf/Projects/VanitySearch/Timer.cpp",
+  "output": "/home/cyberjuf/Projects/VanitySearch/build/CMakeFiles/vanitysearch_core.dir/Timer.cpp.o"
+},
+{
+  "directory": "/home/cyberjuf/Projects/VanitySearch/build",
+  "command": "/usr/bin/g++-13 -I/home/cyberjuf/Projects/VanitySearch -g -std=c++17 -m64 -mssse3 -Wno-write-strings -fno-strict-aliasing -include cstdint -o CMakeFiles/vanitysearch_core.dir/Vanity.cpp.o -c /home/cyberjuf/Projects/VanitySearch/Vanity.cpp",
+  "file": "/home/cyberjuf/Projects/VanitySearch/Vanity.cpp",
+  "output": "/home/cyberjuf/Projects/VanitySearch/build/CMakeFiles/vanitysearch_core.dir/Vanity.cpp.o"
+},
+{
+  "directory": "/home/cyberjuf/Projects/VanitySearch/build",
+  "command": "/usr/bin/g++-13 -I/home/cyberjuf/Projects/VanitySearch -g -std=c++17 -m64 -mssse3 -Wno-write-strings -fno-strict-aliasing -include cstdint -o CMakeFiles/vanitysearch_core.dir/Wildcard.cpp.o -c /home/cyberjuf/Projects/VanitySearch/Wildcard.cpp",
+  "file": "/home/cyberjuf/Projects/VanitySearch/Wildcard.cpp",
+  "output": "/home/cyberjuf/Projects/VanitySearch/build/CMakeFiles/vanitysearch_core.dir/Wildcard.cpp.o"
+},
+{
+  "directory": "/home/cyberjuf/Projects/VanitySearch/build",
+  "command": "/usr/bin/g++-13 -I/home/cyberjuf/Projects/VanitySearch -g -std=c++17 -m64 -mssse3 -Wno-write-strings -fno-strict-aliasing -include cstdint -o CMakeFiles/vanitysearch_core.dir/GPU/GPUGenerate.cpp.o -c /home/cyberjuf/Projects/VanitySearch/GPU/GPUGenerate.cpp",
+  "file": "/home/cyberjuf/Projects/VanitySearch/GPU/GPUGenerate.cpp",
+  "output": "/home/cyberjuf/Projects/VanitySearch/build/CMakeFiles/vanitysearch_core.dir/GPU/GPUGenerate.cpp.o"
+},
+{
+  "directory": "/home/cyberjuf/Projects/VanitySearch/build",
+  "command": "/usr/bin/g++-13 -I/home/cyberjuf/Projects/VanitySearch -g -std=c++17 -m64 -mssse3 -Wno-write-strings -fno-strict-aliasing -include cstdint -o CMakeFiles/vanitysearch_core.dir/hash/ripemd160.cpp.o -c /home/cyberjuf/Projects/VanitySearch/hash/ripemd160.cpp",
+  "file": "/home/cyberjuf/Projects/VanitySearch/hash/ripemd160.cpp",
+  "output": "/home/cyberjuf/Projects/VanitySearch/build/CMakeFiles/vanitysearch_core.dir/hash/ripemd160.cpp.o"
+},
+{
+  "directory": "/home/cyberjuf/Projects/VanitySearch/build",
+  "command": "/usr/bin/g++-13 -I/home/cyberjuf/Projects/VanitySearch -g -std=c++17 -m64 -mssse3 -Wno-write-strings -fno-strict-aliasing -include cstdint -o CMakeFiles/vanitysearch_core.dir/hash/ripemd160_sse.cpp.o -c /home/cyberjuf/Projects/VanitySearch/hash/ripemd160_sse.cpp",
+  "file": "/home/cyberjuf/Projects/VanitySearch/hash/ripemd160_sse.cpp",
+  "output": "/home/cyberjuf/Projects/VanitySearch/build/CMakeFiles/vanitysearch_core.dir/hash/ripemd160_sse.cpp.o"
+},
+{
+  "directory": "/home/cyberjuf/Projects/VanitySearch/build",
+  "command": "/usr/bin/g++-13 -I/home/cyberjuf/Projects/VanitySearch -g -std=c++17 -m64 -mssse3 -Wno-write-strings -fno-strict-aliasing -include cstdint -o CMakeFiles/vanitysearch_core.dir/hash/sha256.cpp.o -c /home/cyberjuf/Projects/VanitySearch/hash/sha256.cpp",
+  "file": "/home/cyberjuf/Projects/VanitySearch/hash/sha256.cpp",
+  "output": "/home/cyberjuf/Projects/VanitySearch/build/CMakeFiles/vanitysearch_core.dir/hash/sha256.cpp.o"
+},
+{
+  "directory": "/home/cyberjuf/Projects/VanitySearch/build",
+  "command": "/usr/bin/g++-13 -I/home/cyberjuf/Projects/VanitySearch -g -std=c++17 -m64 -mssse3 -Wno-write-strings -fno-strict-aliasing -include cstdint -o CMakeFiles/vanitysearch_core.dir/hash/sha256_sse.cpp.o -c /home/cyberjuf/Projects/VanitySearch/hash/sha256_sse.cpp",
+  "file": "/home/cyberjuf/Projects/VanitySearch/hash/sha256_sse.cpp",
+  "output": "/home/cyberjuf/Projects/VanitySearch/build/CMakeFiles/vanitysearch_core.dir/hash/sha256_sse.cpp.o"
+},
+{
+  "directory": "/home/cyberjuf/Projects/VanitySearch/build",
+  "command": "/usr/bin/g++-13 -I/home/cyberjuf/Projects/VanitySearch -g -std=c++17 -m64 -mssse3 -Wno-write-strings -fno-strict-aliasing -include cstdint -o CMakeFiles/vanitysearch_core.dir/hash/sha512.cpp.o -c /home/cyberjuf/Projects/VanitySearch/hash/sha512.cpp",
+  "file": "/home/cyberjuf/Projects/VanitySearch/hash/sha512.cpp",
+  "output": "/home/cyberjuf/Projects/VanitySearch/build/CMakeFiles/vanitysearch_core.dir/hash/sha512.cpp.o"
+},
+{
+  "directory": "/home/cyberjuf/Projects/VanitySearch/build",
+  "command": "/usr/bin/g++-13 -I/home/cyberjuf/Projects/VanitySearch -g -std=c++17 -m64 -mssse3 -Wno-write-strings -fno-strict-aliasing -include cstdint -o CMakeFiles/VanitySearch.dir/main.cpp.o -c /home/cyberjuf/Projects/VanitySearch/main.cpp",
+  "file": "/home/cyberjuf/Projects/VanitySearch/main.cpp",
+  "output": "/home/cyberjuf/Projects/VanitySearch/build/CMakeFiles/VanitySearch.dir/main.cpp.o"
+},
+{
+  "directory": "/home/cyberjuf/Projects/VanitySearch/build",
+  "command": "/usr/bin/g++-13 -DWXUSINGDLL -D_FILE_OFFSET_BITS=64 -D__WXGTK__ -I/usr/lib64/wx/include/gtk3-unicode-3.2 -I/usr/include/wx-3.2 -I/home/cyberjuf/Projects/VanitySearch -g -std=c++17 -pthread -m64 -mssse3 -Wno-write-strings -fno-strict-aliasing -include cstdint -o CMakeFiles/VanitySearchGUI.dir/gui/VanityApp.cpp.o -c /home/cyberjuf/Projects/VanitySearch/gui/VanityApp.cpp",
+  "file": "/home/cyberjuf/Projects/VanitySearch/gui/VanityApp.cpp",
+  "output": "/home/cyberjuf/Projects/VanitySearch/build/CMakeFiles/VanitySearchGUI.dir/gui/VanityApp.cpp.o"
+},
+{
+  "directory": "/home/cyberjuf/Projects/VanitySearch/build",
+  "command": "/usr/bin/g++-13 -DWXUSINGDLL -D_FILE_OFFSET_BITS=64 -D__WXGTK__ -I/usr/lib64/wx/include/gtk3-unicode-3.2 -I/usr/include/wx-3.2 -I/home/cyberjuf/Projects/VanitySearch -g -std=c++17 -pthread -m64 -mssse3 -Wno-write-strings -fno-strict-aliasing -include cstdint -o CMakeFiles/VanitySearchGUI.dir/gui/MainFrame.cpp.o -c /home/cyberjuf/Projects/VanitySearch/gui/MainFrame.cpp",
+  "file": "/home/cyberjuf/Projects/VanitySearch/gui/MainFrame.cpp",
+  "output": "/home/cyberjuf/Projects/VanitySearch/build/CMakeFiles/VanitySearchGUI.dir/gui/MainFrame.cpp.o"
+},
+{
+  "directory": "/home/cyberjuf/Projects/VanitySearch/build",
+  "command": "/usr/bin/g++-13 -DWXUSINGDLL -D_FILE_OFFSET_BITS=64 -D__WXGTK__ -I/usr/lib64/wx/include/gtk3-unicode-3.2 -I/usr/include/wx-3.2 -I/home/cyberjuf/Projects/VanitySearch -g -std=c++17 -pthread -m64 -mssse3 -Wno-write-strings -fno-strict-aliasing -include cstdint -o CMakeFiles/VanitySearchGUI.dir/gui/ToolsDialog.cpp.o -c /home/cyberjuf/Projects/VanitySearch/gui/ToolsDialog.cpp",
+  "file": "/home/cyberjuf/Projects/VanitySearch/gui/ToolsDialog.cpp",
+  "output": "/home/cyberjuf/Projects/VanitySearch/build/CMakeFiles/VanitySearchGUI.dir/gui/ToolsDialog.cpp.o"
+}
+]
