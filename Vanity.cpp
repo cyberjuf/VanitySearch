@@ -1,0 +1,2153 @@
+#include <vector>
+#include <string>
+std::vector<std::string> g_inputPrefixes;
+#include <cmath>
+#include <vector>
+#include <string>
+#include <cstdio>
+#include <cstring>
+
+
+
+
+
+
+
+#include "Vanity.h"
+#include "Base58.h"
+#include "Bech32.h"
+#include "hash/sha256.h"
+#include "hash/sha512.h"
+#include "IntGroup.h"
+#include "Wildcard.h"
+#include "Timer.h"
+#include "hash/ripemd160.h"
+#include <string.h>
+#include <math.h>
+#include <algorithm>
+#ifndef WIN64
+#include <pthread.h>
+#endif
+
+using namespace std;
+
+static double CalcWordDiff(const std::string &pat) {
+  if (pat.empty()) return 0.0;
+  std::string s = pat;
+  std::string clean;
+  for (size_t i = 0; i < s.length(); i++) {
+    char c = s[i];
+    if (c != 92) clean += c; // Strip backslashes (ASCII 92)
+  }
+  s = clean;
+
+  if (s.rfind("bc1q", 0) == 0) s = s.substr(4);
+
+  int fixedChars = 0;
+  for (size_t i = 0; i < s.length(); i++) {
+    char c = s[i];
+    if (c != '*' && c != '?') fixedChars++;
+  }
+  if (fixedChars <= 0) return 0.0;
+
+  double totalComb = std::pow(32.0, (double)fixedChars);
+
+  if (s.find('*') != std::string::npos || s.find('?') != std::string::npos) {
+    int positions = 38 - fixedChars + 1;
+    if (positions < 1) positions = 1;
+    return totalComb / (double)positions;
+  }
+
+  return totalComb;
+}
+
+static void FormatTimeHelper(double sec, char *buf, size_t bufSize) {
+  if (sec < 0.0) sec = 0.0;
+  if (sec < 60.0) {
+    snprintf(buf, bufSize, "%.1fs", sec);
+  } else if (sec < 3600.0) {
+    int m = (int)(sec / 60.0);
+    int s = (int)(sec) % 60;
+    snprintf(buf, bufSize, "%dm%02ds", m, s);
+  } else {
+    int h = (int)(sec / 3600.0);
+    int m = ((int)(sec) % 3600) / 60;
+    snprintf(buf, bufSize, "%dh%02dm", h, m);
+  }
+}
+
+
+static std::vector<int> g_patternCount;
+int g_targetPerPattern = 1;
+
+extern "C" void GPUEngine_SetMultiPatterns(const char (*pats)[48], int count);
+
+static bool isValidBech32Wildcard(const std::string &pat) {
+  static const char *VALID = "qpzry9x8gf2tvdw0s3jn54khce6mua7l*?";
+  if (pat.size() < 5 || pat.compare(0, 4, "bc1q") != 0) return false;
+  for (size_t i = 4; i < pat.size(); i++) {
+    if (!strchr(VALID, pat[i])) return false;
+  }
+  return true;
+}
+
+static void uploadActiveMultiPatterns(const std::vector<std::string> &pats) {
+#ifdef WITHGPU
+  char multiPats[64][48];
+  int mCount = 0;
+  for (size_t i = 0; i < pats.size() && mCount < 64; i++) {
+    if (i < g_patternCount.size() && g_patternCount[i] >= g_targetPerPattern) continue;
+    strncpy(multiPats[mCount], pats[i].c_str(), 47);
+    multiPats[mCount][47] = '\0';
+    mCount++;
+  }
+  GPUEngine_SetMultiPatterns(multiPats, mCount);
+#else
+  (void)pats;
+#endif
+}
+
+bool VanitySearch::IsValidBech32Wildcard(const std::string &pat) {
+  std::string s = pat;
+  std::transform(s.begin(), s.end(), s.begin(), ::tolower);
+  return isValidBech32Wildcard(s);
+}
+
+double VanitySearch::CalcPatternDifficulty(const std::string &pat) {
+  if (pat.empty()) return 0.0;
+  std::string s = pat;
+  if (s.find('*') != std::string::npos || s.find('?') != std::string::npos) {
+    if (s[0] == 'b' || s[0] == 'B') {
+      return CalcWordDiff(s);
+    }
+    // Rough Base58 wildcard difficulty estimate
+    int fixed = 0;
+    for (size_t i = 1; i < s.size(); i++) {
+      if (s[i] != '*' && s[i] != '?' && s[i] != 92) fixed++;
+    }
+    if (fixed <= 0) return 1.0;
+    double comb = std::pow(58.0, (double)fixed);
+    int positions = 33 - fixed + 1;
+    if (positions < 1) positions = 1;
+    return comb / (double)positions;
+  }
+  if (s[0] == 'b' || s[0] == 'B') {
+    std::string lower = s;
+    std::transform(lower.begin(), lower.end(), lower.begin(), ::tolower);
+    if (lower.rfind("bc1q", 0) == 0 && lower.size() > 4) {
+      return std::pow(32.0, (double)(lower.size() - 4));
+    }
+    return 0.0;
+  }
+  if ((s[0] == '1' || s[0] == '3') && s.size() > 1) {
+    return std::pow(58.0, (double)(s.size() - 1));
+  }
+  return 0.0;
+}
+
+std::string VanitySearch::FormatDuration(double sec) {
+  char buf[32];
+  FormatTimeHelper(sec, buf, sizeof(buf));
+  return std::string(buf);
+}
+
+void VanitySearch::SetTargetPerPattern(int target) {
+  g_targetPerPattern = (target < 1) ? 1 : target;
+}
+
+int VanitySearch::GetTargetPerPattern() {
+  return g_targetPerPattern;
+}
+
+bool VanitySearch::ValidatePattern(const std::string &rawPat, bool caseSensitive, std::string &errOut, int &outType) {
+  errOut.clear();
+  outType = -1;
+  if (rawPat.empty()) {
+    errOut = "Pattern is empty";
+    return false;
+  }
+  std::string pat;
+  for (char c : rawPat) {
+    if (c != 92) pat += c;
+  }
+  if (pat.size() < 2) {
+    errOut = "Too short";
+    return false;
+  }
+  bool wildcard = (pat.find('*') != std::string::npos || pat.find('?') != std::string::npos);
+  if (pat[0] == 'b' || pat[0] == 'B') {
+    outType = BECH32;
+    if (!caseSensitive) {
+      errOut = "Case-insensitive search is not allowed for Bech32";
+      return false;
+    }
+    std::string lower = pat;
+    std::transform(lower.begin(), lower.end(), lower.begin(), ::tolower);
+    if (lower.compare(0, 4, "bc1q") != 0) {
+      errOut = "Bech32 pattern must start with bc1q";
+      return false;
+    }
+    if (lower.size() < 5) {
+      errOut = "Bech32 pattern must have at least 1 char after bc1q";
+      return false;
+    }
+    if (wildcard) {
+      if (lower.size() >= 48) {
+        errOut = "Bech32 wildcard pattern too long (max 47 chars)";
+        return false;
+      }
+      static const char *VALID_WC = "qpzry9x8gf2tvdw0s3jn54khce6mua7l*?";
+      for (size_t i = 4; i < lower.size(); i++) {
+        if (!strchr(VALID_WC, lower[i])) {
+          errOut = std::string("Invalid Bech32 char '") + lower[i] + "' (1, b, i, o not allowed)";
+          return false;
+        }
+      }
+      return true;
+    } else {
+      if (lower.size() >= 36) {
+        uint8_t witprog[40];
+        size_t witprog_len;
+        int witver;
+        if (segwit_addr_decode(&witver, witprog, &witprog_len, "bc", lower.c_str()) && witprog_len == 20) {
+          return true;
+        }
+        errOut = "Bech32 prefix too long (max 35 chars unless full address)";
+        return false;
+      }
+      static const char *VALID = "qpzry9x8gf2tvdw0s3jn54khce6mua7l";
+      for (size_t i = 4; i < lower.size(); i++) {
+        if (!strchr(VALID, lower[i])) {
+          errOut = std::string("Invalid Bech32 char '") + lower[i] + "' (1, b, i, o not allowed)";
+          return false;
+        }
+      }
+      return true;
+    }
+  } else if (pat[0] == '1' || pat[0] == '3') {
+    outType = (pat[0] == '1') ? P2PKH : P2SH;
+    static const char *B58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
+    for (size_t i = 0; i < pat.size(); i++) {
+      char c = pat[i];
+      if (wildcard && (c == '*' || c == '?')) continue;
+      if (!strchr(B58, c)) {
+        errOut = std::string("Invalid Base58 char '") + c + "' (0, I, O, l not allowed)";
+        return false;
+      }
+    }
+    return true;
+  }
+  errOut = "Must start with 1, 3, or bc1q";
+  return false;
+}
+
+std::string VanitySearch::GetLastCudaInfo() {
+#ifdef WITHGPU
+  return "CUDA support enabled in this build";
+#else
+  return "CPU-only build (rebuild with gpu=1 for CUDA support)";
+#endif
+}
+
+Point Gn[CPU_GRP_SIZE / 2];
+Point _2Gn;
+
+// ----------------------------------------------------------------------------
+
+VanitySearch::VanitySearch(Secp256K1 *secp, vector<std::string> &inputPrefixes,string seed,int searchMode,
+                           bool useGpu, bool stop, string outputFile, bool useSSE, uint32_t maxFound,
+                           uint64_t rekey, bool caseSensitive, Point &startPubKey, bool paranoiacSeed)
+  :inputPrefixes(inputPrefixes) {
+  g_inputPrefixes = inputPrefixes;
+
+  this->secp = secp;
+  this->searchMode = searchMode;
+  this->useGpu = useGpu;
+  this->stopWhenFound = stop;
+  this->outputFile = outputFile;
+  this->useSSE = useSSE;
+  this->nbGPUThread = 0;
+  this->maxFound = maxFound;
+  this->rekey = rekey;
+  this->searchType = -1;
+  this->startPubKey = startPubKey;
+  this->hasPattern = false;
+  this->caseSensitive = caseSensitive;
+  this->startPubKeySpecified = !startPubKey.isZero();
+  this->patternFound = NULL;
+  this->hasCallbacks = false;
+  this->endOfSearch = false;
+  this->stoppedByUser = false;
+  this->nbFoundKey = 0;
+  this->_difficulty = 0.0;
+  this->onlyFull = false;
+  this->nbPrefix = 0;
+#ifdef WIN64
+  ghMutex = CreateMutex(NULL, FALSE, NULL);
+#else
+  pthread_mutex_init(&ghMutex, NULL);
+#endif
+
+  lastRekey = 0;
+  prefixes.clear();
+
+  // Create a 65536 items lookup table
+  PREFIX_TABLE_ITEM t;
+  t.found = true;
+  t.items = NULL;
+  for(int i=0;i<65536;i++)
+    prefixes.push_back(t);
+
+  // Check is inputPrefixes contains wildcard character
+  for (int i = 0; i < (int)inputPrefixes.size() && !hasPattern; i++) {
+    hasPattern = ((inputPrefixes[i].find('*') != std::string::npos) ||
+                   (inputPrefixes[i].find('?') != std::string::npos) );
+  }
+
+  if (!hasPattern) {
+
+    // No wildcard used, standard search
+    // Insert prefixes
+    bool loadingProgress = (inputPrefixes.size() > 1000);
+    if (loadingProgress)
+      printf("[Building lookup16   0.0%%]\r");
+
+    nbPrefix = 0;
+    onlyFull = true;
+    for (int i = 0; i < (int)inputPrefixes.size(); i++) {
+
+      PREFIX_ITEM it;
+      std::vector<PREFIX_ITEM> itPrefixes;
+
+      if (!caseSensitive) {
+
+        // For caseunsensitive search, loop through all possible combination
+        // and fill up lookup table
+        vector<string> subList;
+        enumCaseUnsentivePrefix(inputPrefixes[i], subList);
+
+        bool *found = new bool;
+        *found = false;
+
+        for (int j = 0; j < (int)subList.size(); j++) {
+          if (initPrefix(subList[j], &it)) {
+            it.found = found;
+            it.prefix = strdup(it.prefix); // We need to allocate here, subList will be destroyed
+            itPrefixes.push_back(it);
+          }
+        }
+
+        if (itPrefixes.size() > 0) {
+
+          // Compute difficulty for case unsensitive search
+          // Not obvious to perform the right calculation here using standard double
+          // Improvement are welcome
+
+          // Get the min difficulty and divide by the number of item having the same difficulty
+          // Should give good result when difficulty is large enough
+          double dMin = itPrefixes[0].difficulty;
+          int nbMin = 1;
+          for (int j = 1; j < (int)itPrefixes.size(); j++) {
+            if (itPrefixes[j].difficulty == dMin) {
+              nbMin++;
+            } else if (itPrefixes[j].difficulty < dMin) {
+              dMin = itPrefixes[j].difficulty;
+              nbMin = 1;
+            }
+          }
+
+          dMin /= (double)nbMin;
+
+          // Updates
+          for (int j = 0; j < (int)itPrefixes.size(); j++)
+            itPrefixes[j].difficulty = dMin;
+
+        }
+
+      } else {
+
+        if (initPrefix(inputPrefixes[i], &it)) {
+          bool *found = new bool;
+          *found = false;
+          it.found = found;
+          itPrefixes.push_back(it);
+        }
+
+      }
+
+      if (itPrefixes.size() > 0) {
+
+        // Add the item to all correspoding prefixes in the lookup table
+        for (int j = 0; j < (int)itPrefixes.size(); j++) {
+
+          prefix_t p = itPrefixes[j].sPrefix;
+
+          if (prefixes[p].items == NULL) {
+            prefixes[p].items = new vector<PREFIX_ITEM>();
+            prefixes[p].found = false;
+            usedPrefix.push_back(p);
+          }
+          (*prefixes[p].items).push_back(itPrefixes[j]);
+
+        }
+
+        onlyFull &= it.isFull;
+        nbPrefix++;
+
+      }
+
+      if (loadingProgress && i % 1000 == 0)
+        printf("[Building lookup16 %5.1f%%]\r", (((double)i) / (double)(inputPrefixes.size() - 1)) * 100.0);
+    }
+
+    if (loadingProgress)
+      printf("\n");
+
+    //dumpPrefixes();
+
+    if (!caseSensitive && searchType == BECH32) {
+      printf("Error, case unsensitive search with BECH32 not allowed.\n");
+      exit(1);
+    }
+
+    if (nbPrefix == 0) {
+      printf("VanitySearch: nothing to search !\n");
+      exit(1);
+    }
+
+    // Second level lookup
+    uint32_t unique_sPrefix = 0;
+    uint32_t minI = 0xFFFFFFFF;
+    uint32_t maxI = 0;
+    for (int i = 0; i < (int)prefixes.size(); i++) {
+      if (prefixes[i].items) {
+        LPREFIX lit;
+        lit.sPrefix = i;
+        if (prefixes[i].items) {
+          for (int j = 0; j < (int)prefixes[i].items->size(); j++) {
+            lit.lPrefixes.push_back((*prefixes[i].items)[j].lPrefix);
+          }
+        }
+        sort(lit.lPrefixes.begin(), lit.lPrefixes.end());
+        usedPrefixL.push_back(lit);
+        if ((uint32_t)lit.lPrefixes.size() > maxI) maxI = (uint32_t)lit.lPrefixes.size();
+        if ((uint32_t)lit.lPrefixes.size() < minI) minI = (uint32_t)lit.lPrefixes.size();
+        unique_sPrefix++;
+      }
+      if (loadingProgress)
+        printf("[Building lookup32 %.1f%%]\r", ((double)i*100.0) / (double)prefixes.size());
+    }
+
+    if (loadingProgress)
+      printf("\n");
+
+    _difficulty = getDiffuclty();
+    string seachInfo = string(searchModes[searchMode]) + (startPubKeySpecified ? ", with public key" : "");
+    if (nbPrefix == 1) {
+      if (!caseSensitive) {
+        // Case unsensitive search
+        printf("Difficulty: %.0f\n", _difficulty);
+        printf("Search: %s [%s, Case unsensitive] (Lookup size %d)\n", inputPrefixes[0].c_str(), seachInfo.c_str(), unique_sPrefix);
+      } else {
+        printf("Difficulty: %.0f\n", _difficulty);
+        printf("Search: %s [%s]\n", inputPrefixes[0].c_str(), seachInfo.c_str());
+      }
+    } else {
+      if (onlyFull) {
+        printf("Search: %d addresses (Lookup size %d,[%d,%d]) [%s]\n", nbPrefix, unique_sPrefix, minI, maxI, seachInfo.c_str());
+      } else {
+        printf("Search: %d prefixes (Lookup size %d) [%s]\n", nbPrefix, unique_sPrefix, seachInfo.c_str());
+      }
+    }
+
+  } else {
+
+    // Wild card search
+    onlyFull = false;
+    switch (inputPrefixes[0].data()[0]) {
+
+    case '1':
+      searchType = P2PKH;
+      break;
+    case '3':
+      searchType = P2SH;
+      break;
+    case 'b':
+    case 'B':
+      searchType = BECH32;
+      {
+        const char *envTarget = getenv("PER_PATTERN");
+        if (envTarget && atoi(envTarget) > 0) g_targetPerPattern = atoi(envTarget);
+        std::vector<std::string> validPats;
+        for (size_t i = 0; i < inputPrefixes.size() && validPats.size() < 64; i++) {
+          std::string s = inputPrefixes[i];
+          std::transform(s.begin(), s.end(), s.begin(), ::tolower);
+          if (!isValidBech32Wildcard(s)) {
+            printf("Warning: ignoring invalid Bech32 pattern \"%s\" (1, b, i, o not allowed)\n", s.c_str());
+            continue;
+          }
+          validPats.push_back(s);
+        }
+        if (validPats.empty()) {
+          printf("Error: no valid Bech32 patterns left to search!\n");
+          exit(1);
+        }
+        inputPrefixes = validPats;
+        g_patternCount.assign(inputPrefixes.size(), 0);
+        printf("Target: %d address(es) per pattern (%zu active patterns)\n", g_targetPerPattern, inputPrefixes.size());
+      }
+      break;
+
+    default:
+      printf("Invalid start character 1,3 or b, expected");
+      exit(1);
+
+    }
+
+    string searchInfo = string(searchModes[searchMode]) + (startPubKeySpecified ? ", with public key" : "");
+    if (inputPrefixes.size() == 1) {
+      printf("Search: %s [%s]\n", inputPrefixes[0].c_str(), searchInfo.c_str());
+    } else {
+      printf("Search: %d patterns [%s]\n", (int)inputPrefixes.size(), searchInfo.c_str());
+    }
+
+    patternFound = (bool *)malloc(inputPrefixes.size()*sizeof(bool));
+    memset(patternFound,0, inputPrefixes.size() * sizeof(bool));
+
+  }
+
+  // Compute Generator table G[n] = (n+1)*G
+
+  Point g = secp->G;
+  Gn[0] = g;
+  g = secp->DoubleDirect(g);
+  Gn[1] = g;
+  for (int i = 2; i < CPU_GRP_SIZE/2; i++) {
+    g = secp->AddDirect(g,secp->G);
+    Gn[i] = g;
+  }
+  // _2Gn = CPU_GRP_SIZE*G
+  _2Gn = secp->DoubleDirect(Gn[CPU_GRP_SIZE/2-1]);
+
+  // Constant for endomorphism
+  // if a is a nth primitive root of unity, a^-1 is also a nth primitive root.
+  // beta^3 = 1 mod p implies also beta^2 = beta^-1 mop (by multiplying both side by beta^-1)
+  // (beta^3 = 1 mod p),  beta2 = beta^-1 = beta^2
+  // (lambda^3 = 1 mod n), lamba2 = lamba^-1 = lamba^2
+  beta.SetBase16("7ae96a2b657c07106e64479eac3434e99cf0497512f58995c1396c28719501ee");
+  lambda.SetBase16("5363ad4cc05c30e0a5261c028812645a122e22ea20816678df02967c1b23bd72");
+  beta2.SetBase16("851695d49a83f8ef919bb86153cbcb16630fb68aed0a766a3ec693d68e6afa40");
+  lambda2.SetBase16("ac9c52b33fa3cf1f5ad9e3fd77ed9ba4a880b9fc8ec739c2e0cfc810b51283ce");
+
+  // Seed
+  if (seed.length() == 0) {
+    // Default seed
+    seed = Timer::getSeed(32);
+  }
+
+  if (paranoiacSeed) {
+    seed += Timer::getSeed(32);
+  }
+
+  // Protect seed against "seed search attack" using pbkdf2_hmac_sha512
+  string salt = "VanitySearch";
+  unsigned char hseed[64];
+  pbkdf2_hmac_sha512(hseed, 64, (const uint8_t *)seed.c_str(), seed.length(),
+    (const uint8_t *)salt.c_str(), salt.length(),
+    2048);
+  startKey.SetInt32(0);
+  sha256(hseed, 64, (unsigned char *)startKey.bits64);
+
+  char *ctimeBuff;
+  time_t now = time(NULL);
+  ctimeBuff = ctime(&now);
+  printf("Start %s", ctimeBuff);
+
+  if (rekey > 0) {
+    printf("Base Key: Randomly changed every %.0f Mkeys\n",(double)rekey);
+  } else {
+    printf("Base Key: %s\n", startKey.GetBase16().c_str());
+  }
+
+}
+
+VanitySearch::~VanitySearch() {
+  if (patternFound) {
+    free(patternFound);
+    patternFound = NULL;
+  }
+  for (size_t i = 0; i < prefixes.size(); i++) {
+    if (prefixes[i].items) {
+      delete prefixes[i].items;
+      prefixes[i].items = NULL;
+    }
+  }
+#ifdef WIN64
+  CloseHandle(ghMutex);
+#else
+  pthread_mutex_destroy(&ghMutex);
+#endif
+}
+
+void VanitySearch::SetCallbacks(const VanityCallbacks &cb) {
+  callbacks = cb;
+  hasCallbacks = true;
+}
+
+void VanitySearch::RequestStop() {
+  stoppedByUser = true;
+  endOfSearch = true;
+}
+
+void VanitySearch::emitLog(const std::string &msg) {
+  if (hasCallbacks && callbacks.onLog) {
+    callbacks.onLog(msg);
+  }
+}
+
+// ----------------------------------------------------------------------------
+
+bool VanitySearch::isSingularPrefix(std::string pref) {
+
+  // check is the given prefix contains only 1
+  bool only1 = true;
+  int i=0;
+  while (only1 && i < (int)pref.length()) {
+    only1 = pref.data()[i] == '1';
+    i++;
+  }
+  return only1;
+
+}
+
+// ----------------------------------------------------------------------------
+bool VanitySearch::initPrefix(std::string &prefix,PREFIX_ITEM *it) {
+
+  std::vector<unsigned char> result;
+  string dummy1 = prefix;
+  int nbDigit = 0;
+  bool wrong = false;
+
+  if (prefix.length() < 2) {
+    printf("Ignoring prefix \"%s\" (too short)\n",prefix.c_str());
+    return false;
+  }
+
+  int aType = -1;
+
+
+  switch (prefix.data()[0]) {
+  case '1':
+    aType = P2PKH;
+    break;
+  case '3':
+    aType = P2SH;
+    break;
+  case 'b':
+  case 'B':
+    std::transform(prefix.begin(), prefix.end(), prefix.begin(), ::tolower);
+    if(strncmp(prefix.c_str(), "bc1q", 4) == 0)
+      aType = BECH32;
+    break;
+  }
+
+  if (aType==-1) {
+    printf("Ignoring prefix \"%s\" (must start with 1 or 3 or bc1q)\n", prefix.c_str());
+    return false;
+  }
+
+  if (searchType == -1) searchType = aType;
+  if (aType != searchType) {
+    printf("Ignoring prefix \"%s\" (P2PKH, P2SH or BECH32 allowed at once)\n", prefix.c_str());
+    return false;
+  }
+
+  if (aType == BECH32) {
+
+    // BECH32
+    uint8_t witprog[40];
+    size_t witprog_len;
+    int witver;
+    const char* hrp = "bc";
+
+    int ret = segwit_addr_decode(&witver, witprog, &witprog_len, hrp, prefix.c_str());
+
+    // Try to attack a full address ?
+    if (ret && witprog_len==20) {
+
+      // mamma mia !
+      it->difficulty = pow(2, 160);
+      it->isFull = true;
+      memcpy(it->hash160, witprog, 20);
+      it->sPrefix = *(prefix_t *)(it->hash160);
+      it->lPrefix = *(prefixl_t *)(it->hash160);
+      it->prefix = (char *)prefix.c_str();
+      it->prefixLength = (int)prefix.length();
+      return true;
+
+    }
+
+    if (prefix.length() < 5) {
+      printf("Ignoring prefix \"%s\" (too short, length<5 )\n", prefix.c_str());
+      return false;
+    }
+
+    if (prefix.length() >= 36) {
+      printf("Ignoring prefix \"%s\" (too long, length>36 )\n", prefix.c_str());
+      return false;
+    }
+
+    uint8_t data[64];
+    memset(data,0,64);
+    size_t data_length;
+    if(!bech32_decode_nocheck(data,&data_length,prefix.c_str()+4)) {
+      printf("Ignoring prefix \"%s\" (Only \"023456789acdefghjklmnpqrstuvwxyz\" allowed)\n", prefix.c_str());
+      return false;
+    }
+
+    // Difficulty
+    it->sPrefix = *(prefix_t *)data;
+    it->difficulty = pow(2, 5*(prefix.length()-4));
+    it->isFull = false;
+    it->lPrefix = 0;
+    it->prefix = (char *)prefix.c_str();
+    it->prefixLength = (int)prefix.length();
+
+    return true;
+
+  } else {
+
+    // P2PKH/P2SH
+
+    wrong = !DecodeBase58(prefix, result);
+
+    if (wrong) {
+      if (caseSensitive)
+        printf("Ignoring prefix \"%s\" (0, I, O and l not allowed)\n", prefix.c_str());
+      return false;
+    }
+
+    // Try to attack a full address ?
+    if (result.size() > 21) {
+
+      // mamma mia !
+      //if (!secp.CheckPudAddress(prefix)) {
+      //  printf("Warning, \"%s\" (address checksum may never match)\n", prefix.c_str());
+      //}
+      it->difficulty = pow(2, 160);
+      it->isFull = true;
+      memcpy(it->hash160, result.data() + 1, 20);
+      it->sPrefix = *(prefix_t *)(it->hash160);
+      it->lPrefix = *(prefixl_t *)(it->hash160);
+      it->prefix = (char *)prefix.c_str();
+      it->prefixLength = (int)prefix.length();
+      return true;
+
+    }
+
+    // Prefix containing only '1'
+    if (isSingularPrefix(prefix)) {
+
+      if (prefix.length() > 21) {
+        printf("Ignoring prefix \"%s\" (Too much 1)\n", prefix.c_str());
+        return false;
+      }
+
+      // Difficulty
+      it->difficulty = pow(256, prefix.length() - 1);
+      it->isFull = false;
+      it->sPrefix = 0;
+      it->lPrefix = 0;
+      it->prefix = (char *)prefix.c_str();
+      it->prefixLength = (int)prefix.length();
+      return true;
+
+    }
+
+    // Search for highest hash160 16bit prefix (most probable)
+
+    while (result.size() < 25) {
+      DecodeBase58(dummy1, result);
+      if (result.size() < 25) {
+        dummy1.append("1");
+        nbDigit++;
+      }
+    }
+
+    if (searchType == P2SH) {
+      if (result.data()[0] != 5) {
+        if(caseSensitive)
+          printf("Ignoring prefix \"%s\" (Unreachable, 31h1 to 3R2c only)\n", prefix.c_str());
+        return false;
+      }
+    }
+
+    if (result.size() != 25) {
+      printf("Ignoring prefix \"%s\" (Invalid size)\n", prefix.c_str());
+      return false;
+    }
+
+    //printf("VanitySearch: Found prefix %s\n",GetHex(result).c_str() );
+    it->sPrefix = *(prefix_t *)(result.data() + 1);
+
+    dummy1.append("1");
+    DecodeBase58(dummy1, result);
+
+    if (result.size() == 25) {
+      //printf("VanitySearch: Found prefix %s\n", GetHex(result).c_str());
+      it->sPrefix = *(prefix_t *)(result.data() + 1);
+      nbDigit++;
+    }
+
+    // Difficulty
+    it->difficulty = pow(2, 192) / pow(58, nbDigit);
+    it->isFull = false;
+    it->lPrefix = 0;
+    it->prefix = (char *)prefix.c_str();
+    it->prefixLength = (int)prefix.length();
+
+    return true;
+
+  }
+}
+
+// ----------------------------------------------------------------------------
+
+void VanitySearch::dumpPrefixes() {
+
+  for (int i = 0; i < 0xFFFF; i++) {
+    if (prefixes[i].items) {
+      printf("%04X\n", i);
+      for (int j = 0; j < (int)prefixes[i].items->size(); j++) {
+        printf("  %d\n", (*prefixes[i].items)[j].sPrefix);
+        printf("  %g\n", (*prefixes[i].items)[j].difficulty);
+        printf("  %s\n", (*prefixes[i].items)[j].prefix);
+      }
+    }
+  }
+
+}
+// ----------------------------------------------------------------------------
+
+void VanitySearch::enumCaseUnsentivePrefix(std::string s, std::vector<std::string> &list) {
+
+  char letter[64];
+  int letterpos[64];
+  int nbLetter = 0;
+  int length = (int)s.length();
+
+  for (int i = 1; i < length; i++) {
+    char c = s.data()[i];
+    if( (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ) {
+      letter[nbLetter] = tolower(c);
+      letterpos[nbLetter] = i;
+      nbLetter++;
+    }
+  }
+
+  int total = 1 << nbLetter;
+
+  for (int i = 0; i < total; i++) {
+
+    char tmp[64];
+    strcpy(tmp, s.c_str());
+
+    for (int j = 0; j < nbLetter; j++) {
+      int mask = 1 << j;
+      if (mask&i) tmp[letterpos[j]] = toupper(letter[j]);
+      else         tmp[letterpos[j]] = letter[j];
+    }
+
+    list.push_back(string(tmp));
+
+  }
+
+}
+
+// ----------------------------------------------------------------------------
+
+double VanitySearch::getDiffuclty() {
+
+  double min = pow(2,160);
+
+  if (onlyFull)
+    return min;
+
+  for (int i = 0; i < (int)usedPrefix.size(); i++) {
+    int p = usedPrefix[i];
+    if (prefixes[p].items) {
+      for (int j = 0; j < (int)prefixes[p].items->size(); j++) {
+        if (!*((*prefixes[p].items)[j].found)) {
+          if ((*prefixes[p].items)[j].difficulty < min)
+            min = (*prefixes[p].items)[j].difficulty;
+        }
+      }
+    }
+  }
+
+  return min;
+
+}
+
+double log1(double x) {
+  // Use taylor series to approximate log(1-x)
+  return -x - (x*x)/2.0 - (x*x*x)/3.0 - (x*x*x*x)/4.0;
+}
+
+
+
+
+
+
+
+
+extern std::vector<std::string> g_inputPrefixes;
+
+extern std::vector<std::string> g_inputPrefixes;
+
+double VanitySearch::getCurrentDifficulty() const {
+  double curDiff = 0.0;
+  if (hasPattern && !inputPrefixes.empty()) {
+    double totalProb = 0.0;
+    for (size_t i = 0; i < inputPrefixes.size(); i++) {
+      if (searchType == BECH32 && i < g_patternCount.size() && g_patternCount[i] >= g_targetPerPattern)
+        continue;
+      if (patternFound && patternFound[i] && stopWhenFound)
+        continue;
+      double d = CalcPatternDifficulty(inputPrefixes[i]);
+      if (d > 0.0) totalProb += (1.0 / d);
+    }
+    if (totalProb > 0.0) curDiff = 1.0 / totalProb;
+  } else if (!g_inputPrefixes.empty()) {
+    double totalProb = 0.0;
+    for (size_t i = 0; i < g_inputPrefixes.size(); i++) {
+      double d = CalcWordDiff(g_inputPrefixes[i]);
+      if (d > 0.0) totalProb += (1.0 / d);
+    }
+    if (totalProb > 0.0) curDiff = 1.0 / totalProb;
+  }
+  if (curDiff <= 0.0 && _difficulty > 0.0) {
+    curDiff = _difficulty;
+  }
+  return curDiff;
+}
+
+std::string VanitySearch::GetExpectedTime(double keyRate, double keyCount) {
+  char buf[128];
+  char etaBuf[32] = "N/A";
+  double curDiff = getCurrentDifficulty();
+
+  if (curDiff > 0.0 && keyRate > 0.0) {
+    double etaSec = curDiff / keyRate;
+    FormatTimeHelper(etaSec, etaBuf, sizeof(etaBuf));
+  }
+
+  char elapsedBuf[32];
+  double elapsedSec = (keyRate > 0.0 && keyCount > 0.0) ? (keyCount / keyRate) : 0.0;
+  FormatTimeHelper(elapsedSec, elapsedBuf, sizeof(elapsedBuf));
+
+  snprintf(buf, sizeof(buf), "[Elapsed: %s][ETA: %s]", elapsedBuf, etaBuf);
+  return std::string(buf);
+}
+
+// ----------------------------------------------------------------------------
+
+void VanitySearch::output(string addr,string pAddr,string pAddrHex) {
+
+#ifdef WIN64
+   WaitForSingleObject(ghMutex,INFINITE);
+#else
+  pthread_mutex_lock(&ghMutex);
+#endif
+
+  FILE *f = stdout;
+  bool needToClose = false;
+
+  if (outputFile.length() > 0) {
+    f = fopen(outputFile.c_str(), "a");
+    if (f == NULL) {
+      printf("Cannot open %s for writing\n", outputFile.c_str());
+      f = stdout;
+    } else {
+      needToClose = true;
+    }
+  }
+
+  if(!needToClose)
+    printf("\n");
+
+  fprintf(f, "PubAddress: %s\n", addr.c_str());
+
+  if (startPubKeySpecified) {
+
+    fprintf(f, "PartialPriv: %s\n", pAddr.c_str());
+
+  } else {
+
+    switch (searchType) {
+    case P2PKH:
+      fprintf(f, "Priv (WIF): p2pkh:%s\n", pAddr.c_str());
+      break;
+    case P2SH:
+      fprintf(f, "Priv (WIF): p2wpkh-p2sh:%s\n", pAddr.c_str());
+      break;
+    case BECH32:
+      fprintf(f, "Priv (WIF): p2wpkh:%s\n", pAddr.c_str());
+      break;
+    }
+    fprintf(f, "Priv (HEX): 0x%s\n", pAddrHex.c_str());
+
+  }
+
+  if(needToClose)
+    fclose(f);
+
+#ifdef WIN64
+  ReleaseMutex(ghMutex);
+#else
+  pthread_mutex_unlock(&ghMutex);
+#endif
+
+}
+
+// ----------------------------------------------------------------------------
+
+void VanitySearch::updateFound() {
+
+  // Check if all prefixes has been found
+  // Needed only if stopWhenFound is asked
+  if (stopWhenFound) {
+
+    if (hasPattern) {
+
+      bool allFound = true;
+      for (int i = 0; i < (int)inputPrefixes.size(); i++) {
+        allFound &= patternFound[i];
+      }
+      endOfSearch = allFound;
+
+    } else {
+
+      bool allFound = true;
+      for (int i = 0; i < (int)usedPrefix.size(); i++) {
+        bool iFound = true;
+        prefix_t p = usedPrefix[i];
+        if (!prefixes[p].found) {
+          if (prefixes[p].items) {
+            for (int j = 0; j < (int)prefixes[p].items->size(); j++) {
+              iFound &= *((*prefixes[p].items)[j].found);
+            }
+          }
+          prefixes[usedPrefix[i]].found = iFound;
+        }
+        allFound &= iFound;
+      }
+      endOfSearch = allFound;
+
+      // Update difficulty to the next most probable item
+      _difficulty = getDiffuclty();
+
+    }
+
+  }
+
+}
+
+// ----------------------------------------------------------------------------
+
+bool VanitySearch::checkPrivKey(string addr, Int &key, int32_t incr, int endomorphism, bool mode,
+                                const std::string &matchedPattern, int patternIdx) {
+
+  Int k(&key);
+  Point sp = startPubKey;
+
+  if (incr < 0) {
+    k.Add((uint64_t)(-incr));
+    k.Neg();
+    k.Add(&secp->order);
+    if (startPubKeySpecified) sp.y.ModNeg();
+  } else {
+    k.Add((uint64_t)incr);
+  }
+
+  // Endomorphisms
+  switch (endomorphism) {
+  case 1:
+    k.ModMulK1order(&lambda);
+    if(startPubKeySpecified) sp.x.ModMulK1(&beta);
+    break;
+  case 2:
+    k.ModMulK1order(&lambda2);
+    if (startPubKeySpecified) sp.x.ModMulK1(&beta2);
+    break;
+  }
+
+  // Check addresses
+  Point p = secp->ComputePublicKey(&k);
+  if (startPubKeySpecified) p = secp->AddDirect(p, sp);
+
+  string chkAddr = secp->GetAddress(searchType, mode, p);
+  if (chkAddr != addr) {
+
+    //Key may be the opposite one (negative zero or compressed key)
+    k.Neg();
+    k.Add(&secp->order);
+    p = secp->ComputePublicKey(&k);
+    if (startPubKeySpecified) {
+      sp.y.ModNeg();
+      p = secp->AddDirect(p, sp);
+    }
+    string chkAddr = secp->GetAddress(searchType, mode, p);
+    if (chkAddr != addr) {
+      printf("\nWarning, wrong private key generated !\n");
+      printf("  Addr :%s\n", addr.c_str());
+      printf("  Check:%s\n", chkAddr.c_str());
+      printf("  Endo:%d incr:%d comp:%d\n", endomorphism, incr, mode);
+      emitLog("Warning: wrong private key generated for " + addr);
+      return false;
+    }
+
+  }
+
+  std::string privAddr = secp->GetPrivAddress(mode, k);
+  std::string privHex = k.GetBase16();
+  output(addr, privAddr, privHex);
+
+  if (hasCallbacks && callbacks.onFound) {
+    std::string formattedWif = privAddr;
+    if (!startPubKeySpecified) {
+      switch (searchType) {
+      case P2PKH:
+        formattedWif = "p2pkh:" + privAddr;
+        break;
+      case P2SH:
+        formattedWif = "p2wpkh-p2sh:" + privAddr;
+        break;
+      case BECH32:
+        formattedWif = "p2wpkh:" + privAddr;
+        break;
+      }
+    }
+    int pCount = 0;
+    int pTarget = 1;
+    if (hasPattern && searchType == BECH32 && patternIdx >= 0 && patternIdx < (int)g_patternCount.size()) {
+      pCount = g_patternCount[patternIdx] + 1;
+      pTarget = g_targetPerPattern;
+    } else {
+      pCount = 1;
+      pTarget = 1;
+    }
+    callbacks.onFound(addr, formattedWif, "0x" + privHex, matchedPattern, pCount, pTarget);
+  }
+
+  return true;
+
+}
+
+void VanitySearch::handlePatternMatch(int patternIdx, const std::string &addr, Int &key,
+                                      int32_t incr, int endomorphism, bool mode) {
+  if (searchType == BECH32 && patternIdx < (int)g_patternCount.size() && g_patternCount[patternIdx] >= g_targetPerPattern)
+    return;
+
+  if (checkPrivKey(addr, key, incr, endomorphism, mode, inputPrefixes[patternIdx], patternIdx)) {
+    nbFoundKey++;
+    if (searchType == BECH32 && patternIdx < (int)g_patternCount.size()) {
+      int newCount;
+      bool retired = false;
+#ifdef WIN64
+      WaitForSingleObject(ghMutex, INFINITE);
+#else
+      pthread_mutex_lock(&ghMutex);
+#endif
+      g_patternCount[patternIdx]++;
+      newCount = g_patternCount[patternIdx];
+      if (newCount >= g_targetPerPattern) {
+        patternFound[patternIdx] = true;
+        retired = true;
+        uploadActiveMultiPatterns(inputPrefixes);
+        updateFound();
+      }
+#ifdef WIN64
+      ReleaseMutex(ghMutex);
+#else
+      pthread_mutex_unlock(&ghMutex);
+#endif
+      printf("\n[%s] %d / %d found\n", inputPrefixes[patternIdx].c_str(), newCount, g_targetPerPattern);
+      if (hasCallbacks && callbacks.onPatternStatus) {
+        callbacks.onPatternStatus(inputPrefixes[patternIdx], newCount, g_targetPerPattern, retired);
+      }
+      if (retired) {
+        emitLog("Retired pattern [" + inputPrefixes[patternIdx] + "] (" + std::to_string(newCount) + "/" + std::to_string(g_targetPerPattern) + ")");
+      }
+    } else {
+      patternFound[patternIdx] = true;
+      updateFound();
+      if (hasCallbacks && callbacks.onPatternStatus) {
+        callbacks.onPatternStatus(inputPrefixes[patternIdx], 1, 1, true);
+      }
+    }
+  }
+}
+
+void VanitySearch::checkAddrSSE(uint8_t *h1, uint8_t *h2, uint8_t *h3, uint8_t *h4,
+                                int32_t incr1, int32_t incr2, int32_t incr3, int32_t incr4,
+                                Int &key, int endomorphism, bool mode) {
+
+  vector<string> addr = secp->GetAddress(searchType, mode, h1,h2,h3,h4);
+  int32_t incrs[4] = { incr1, incr2, incr3, incr4 };
+
+  for (int i = 0; i < (int)inputPrefixes.size() && !endOfSearch; i++) {
+
+    if (searchType == BECH32 && i < (int)g_patternCount.size() && g_patternCount[i] >= g_targetPerPattern)
+      continue;
+
+    for (int a = 0; a < 4 && !endOfSearch; a++) {
+      if (searchType == BECH32 && i < (int)g_patternCount.size() && g_patternCount[i] >= g_targetPerPattern)
+        break;
+      if (Wildcard::match(addr[a].c_str(), inputPrefixes[i].c_str(), caseSensitive)) {
+        handlePatternMatch(i, addr[a], key, incrs[a], endomorphism, mode);
+      }
+    }
+
+  }
+
+
+}
+
+void VanitySearch::checkAddr(int prefIdx, uint8_t *hash160, Int &key, int32_t incr, int endomorphism, bool mode) {
+
+  if (hasPattern) {
+
+    // Wildcard search (4 matches per pattern by default)
+    string addr = secp->GetAddress(searchType, mode, hash160);
+
+    for (int i = 0; i < (int)inputPrefixes.size(); i++) {
+
+      if (searchType == BECH32 && i < (int)g_patternCount.size() && g_patternCount[i] >= g_targetPerPattern)
+        continue;
+
+      if (Wildcard::match(addr.c_str(), inputPrefixes[i].c_str(), caseSensitive)) {
+
+        handlePatternMatch(i, addr, key, incr, endomorphism, mode);
+        break;
+
+      }
+
+    }
+
+    return;
+
+  }
+
+  vector<PREFIX_ITEM> *pi = prefixes[prefIdx].items;
+
+  if (onlyFull) {
+
+    // Full addresses
+    for (int i = 0; i < (int)pi->size(); i++) {
+
+      if (stopWhenFound && *((*pi)[i].found))
+        continue;
+
+      if (ripemd160_comp_hash((*pi)[i].hash160, hash160)) {
+
+        // Found it !
+        *((*pi)[i].found) = true;
+        // You believe it ?
+        std::string matchedPref = (*pi)[i].prefix ? (*pi)[i].prefix : "";
+        if (checkPrivKey(secp->GetAddress(searchType, mode, hash160), key, incr, endomorphism, mode, matchedPref)) {
+          nbFoundKey++;
+          updateFound();
+        }
+
+      }
+
+    }
+
+  } else {
+
+
+    char a[64];
+
+    string addr = secp->GetAddress(searchType, mode, hash160);
+
+    for (int i = 0; i < (int)pi->size(); i++) {
+
+      if (stopWhenFound && *((*pi)[i].found))
+        continue;
+
+      strncpy(a, addr.c_str(), (*pi)[i].prefixLength);
+      a[(*pi)[i].prefixLength] = 0;
+
+      if (strcmp((*pi)[i].prefix, a) == 0) {
+
+        // Found it !
+        *((*pi)[i].found) = true;
+        std::string matchedPref = (*pi)[i].prefix ? (*pi)[i].prefix : "";
+        if (checkPrivKey(addr, key, incr, endomorphism, mode, matchedPref)) {
+          nbFoundKey++;
+          updateFound();
+        }
+
+      }
+
+    }
+
+  }
+
+}
+
+// ----------------------------------------------------------------------------
+
+#ifdef WIN64
+DWORD WINAPI _FindKey(LPVOID lpParam) {
+#else
+void *_FindKey(void *lpParam) {
+#endif
+  TH_PARAM *p = (TH_PARAM *)lpParam;
+  p->obj->FindKeyCPU(p);
+  return 0;
+}
+
+#ifdef WIN64
+DWORD WINAPI _FindKeyGPU(LPVOID lpParam) {
+#else
+void *_FindKeyGPU(void *lpParam) {
+#endif
+  TH_PARAM *p = (TH_PARAM *)lpParam;
+  p->obj->FindKeyGPU(p);
+  return 0;
+}
+
+// ----------------------------------------------------------------------------
+
+void VanitySearch::checkAddresses(bool compressed, Int key, int i, Point p1) {
+
+  unsigned char h0[20];
+  Point pte1[1];
+  Point pte2[1];
+
+  // Point
+  secp->GetHash160(searchType,compressed, p1, h0);
+  prefix_t pr0 = *(prefix_t *)h0;
+  if (hasPattern || prefixes[pr0].items)
+    checkAddr(pr0, h0, key, i, 0, compressed);
+
+  // Endomorphism #1
+  pte1[0].x.ModMulK1(&p1.x, &beta);
+  pte1[0].y.Set(&p1.y);
+
+  secp->GetHash160(searchType, compressed, pte1[0], h0);
+
+  pr0 = *(prefix_t *)h0;
+  if (hasPattern || prefixes[pr0].items)
+    checkAddr(pr0, h0, key, i, 1, compressed);
+
+  // Endomorphism #2
+  pte2[0].x.ModMulK1(&p1.x, &beta2);
+  pte2[0].y.Set(&p1.y);
+
+  secp->GetHash160(searchType, compressed, pte2[0], h0);
+
+  pr0 = *(prefix_t *)h0;
+  if (hasPattern || prefixes[pr0].items)
+    checkAddr(pr0, h0, key, i, 2, compressed);
+
+  // Curve symetrie
+  // if (x,y) = k*G, then (x, -y) is -k*G
+  p1.y.ModNeg();
+  secp->GetHash160(searchType, compressed, p1, h0);
+  pr0 = *(prefix_t *)h0;
+  if (hasPattern || prefixes[pr0].items)
+    checkAddr(pr0, h0, key, -i, 0, compressed);
+
+  // Endomorphism #1
+  pte1[0].y.ModNeg();
+
+  secp->GetHash160(searchType, compressed, pte1[0], h0);
+
+  pr0 = *(prefix_t *)h0;
+  if (hasPattern || prefixes[pr0].items)
+    checkAddr(pr0, h0, key, -i, 1, compressed);
+
+  // Endomorphism #2
+  pte2[0].y.ModNeg();
+
+  secp->GetHash160(searchType, compressed, pte2[0], h0);
+
+  pr0 = *(prefix_t *)h0;
+  if (hasPattern || prefixes[pr0].items)
+    checkAddr(pr0, h0, key, -i, 2, compressed);
+
+}
+
+// ----------------------------------------------------------------------------
+
+void VanitySearch::checkAddressesSSE(bool compressed,Int key, int i, Point p1, Point p2, Point p3, Point p4) {
+
+  unsigned char h0[20];
+  unsigned char h1[20];
+  unsigned char h2[20];
+  unsigned char h3[20];
+  Point pte1[4];
+  Point pte2[4];
+  prefix_t pr0;
+  prefix_t pr1;
+  prefix_t pr2;
+  prefix_t pr3;
+
+  // Point -------------------------------------------------------------------------
+  secp->GetHash160(searchType, compressed, p1, p2, p3, p4, h0, h1, h2, h3);
+
+  if (!hasPattern) {
+
+    pr0 = *(prefix_t *)h0;
+    pr1 = *(prefix_t *)h1;
+    pr2 = *(prefix_t *)h2;
+    pr3 = *(prefix_t *)h3;
+
+    if (prefixes[pr0].items)
+      checkAddr(pr0, h0, key, i, 0, compressed);
+    if (prefixes[pr1].items)
+      checkAddr(pr1, h1, key, i + 1, 0, compressed);
+    if (prefixes[pr2].items)
+      checkAddr(pr2, h2, key, i + 2, 0, compressed);
+    if (prefixes[pr3].items)
+      checkAddr(pr3, h3, key, i + 3, 0, compressed);
+
+  } else {
+
+    checkAddrSSE(h0,h1,h2,h3,i,i+1,i+2,i+3,key,0,compressed);
+
+  }
+
+  // Endomorphism #1
+  // if (x, y) = k * G, then (beta*x, y) = lambda*k*G
+  pte1[0].x.ModMulK1(&p1.x, &beta);
+  pte1[0].y.Set(&p1.y);
+  pte1[1].x.ModMulK1(&p2.x, &beta);
+  pte1[1].y.Set(&p2.y);
+  pte1[2].x.ModMulK1(&p3.x, &beta);
+  pte1[2].y.Set(&p3.y);
+  pte1[3].x.ModMulK1(&p4.x, &beta);
+  pte1[3].y.Set(&p4.y);
+
+  secp->GetHash160(searchType, compressed, pte1[0], pte1[1], pte1[2], pte1[3], h0, h1, h2, h3);
+
+  if (!hasPattern) {
+
+    pr0 = *(prefix_t *)h0;
+    pr1 = *(prefix_t *)h1;
+    pr2 = *(prefix_t *)h2;
+    pr3 = *(prefix_t *)h3;
+
+    if (prefixes[pr0].items)
+      checkAddr(pr0, h0, key, i, 1, compressed);
+    if (prefixes[pr1].items)
+      checkAddr(pr1, h1, key, (i + 1), 1, compressed);
+    if (prefixes[pr2].items)
+      checkAddr(pr2, h2, key, (i + 2), 1, compressed);
+    if (prefixes[pr3].items)
+      checkAddr(pr3, h3, key, (i + 3), 1, compressed);
+
+  } else {
+
+    checkAddrSSE(h0, h1, h2, h3, i, i + 1, i + 2, i + 3, key, 1, compressed);
+
+  }
+
+  // Endomorphism #2
+  // if (x, y) = k * G, then (beta2*x, y) = lambda2*k*G
+  pte2[0].x.ModMulK1(&p1.x, &beta2);
+  pte2[0].y.Set(&p1.y);
+  pte2[1].x.ModMulK1(&p2.x, &beta2);
+  pte2[1].y.Set(&p2.y);
+  pte2[2].x.ModMulK1(&p3.x, &beta2);
+  pte2[2].y.Set(&p3.y);
+  pte2[3].x.ModMulK1(&p4.x, &beta2);
+  pte2[3].y.Set(&p4.y);
+
+  secp->GetHash160(searchType, compressed, pte2[0], pte2[1], pte2[2], pte2[3], h0, h1, h2, h3);
+
+  if (!hasPattern) {
+
+    pr0 = *(prefix_t *)h0;
+    pr1 = *(prefix_t *)h1;
+    pr2 = *(prefix_t *)h2;
+    pr3 = *(prefix_t *)h3;
+
+    if (prefixes[pr0].items)
+      checkAddr(pr0, h0, key, i, 2, compressed);
+    if (prefixes[pr1].items)
+      checkAddr(pr1, h1, key, (i + 1), 2, compressed);
+    if (prefixes[pr2].items)
+      checkAddr(pr2, h2, key, (i + 2), 2, compressed);
+    if (prefixes[pr3].items)
+      checkAddr(pr3, h3, key, (i + 3), 2, compressed);
+
+  } else {
+
+    checkAddrSSE(h0, h1, h2, h3, i, i + 1, i + 2, i + 3, key, 2, compressed);
+
+  }
+
+  // Curve symetrie -------------------------------------------------------------------------
+  // if (x,y) = k*G, then (x, -y) is -k*G
+
+  p1.y.ModNeg();
+  p2.y.ModNeg();
+  p3.y.ModNeg();
+  p4.y.ModNeg();
+
+  secp->GetHash160(searchType, compressed, p1, p2, p3, p4, h0, h1, h2, h3);
+
+  if (!hasPattern) {
+
+    pr0 = *(prefix_t *)h0;
+    pr1 = *(prefix_t *)h1;
+    pr2 = *(prefix_t *)h2;
+    pr3 = *(prefix_t *)h3;
+
+    if (prefixes[pr0].items)
+      checkAddr(pr0, h0, key, -i, 0, compressed);
+    if (prefixes[pr1].items)
+      checkAddr(pr1, h1, key, -(i + 1), 0, compressed);
+    if (prefixes[pr2].items)
+      checkAddr(pr2, h2, key, -(i + 2), 0, compressed);
+    if (prefixes[pr3].items)
+      checkAddr(pr3, h3, key, -(i + 3), 0, compressed);
+
+  } else {
+
+    checkAddrSSE(h0, h1, h2, h3, -i, -(i + 1), -(i + 2), -(i + 3), key, 0, compressed);
+
+  }
+
+  // Endomorphism #1
+  // if (x, y) = k * G, then (beta*x, y) = lambda*k*G
+  pte1[0].y.ModNeg();
+  pte1[1].y.ModNeg();
+  pte1[2].y.ModNeg();
+  pte1[3].y.ModNeg();
+
+
+  secp->GetHash160(searchType, compressed, pte1[0], pte1[1], pte1[2], pte1[3], h0, h1, h2, h3);
+
+  if (!hasPattern) {
+
+    pr0 = *(prefix_t *)h0;
+    pr1 = *(prefix_t *)h1;
+    pr2 = *(prefix_t *)h2;
+    pr3 = *(prefix_t *)h3;
+
+    if (prefixes[pr0].items)
+      checkAddr(pr0, h0, key, -i, 1, compressed);
+    if (prefixes[pr1].items)
+      checkAddr(pr1, h1, key, -(i + 1), 1, compressed);
+    if (prefixes[pr2].items)
+      checkAddr(pr2, h2, key, -(i + 2), 1, compressed);
+    if (prefixes[pr3].items)
+      checkAddr(pr3, h3, key, -(i + 3), 1, compressed);
+
+  } else {
+
+    checkAddrSSE(h0, h1, h2, h3, -i, -(i + 1), -(i + 2), -(i + 3), key, 1, compressed);
+
+  }
+
+  // Endomorphism #2
+  // if (x, y) = k * G, then (beta2*x, y) = lambda2*k*G
+  pte2[0].y.ModNeg();
+  pte2[1].y.ModNeg();
+  pte2[2].y.ModNeg();
+  pte2[3].y.ModNeg();
+
+  secp->GetHash160(searchType, compressed, pte2[0], pte2[1], pte2[2], pte2[3], h0, h1, h2, h3);
+
+  if (!hasPattern) {
+
+    pr0 = *(prefix_t *)h0;
+    pr1 = *(prefix_t *)h1;
+    pr2 = *(prefix_t *)h2;
+    pr3 = *(prefix_t *)h3;
+
+    if (prefixes[pr0].items)
+      checkAddr(pr0, h0, key, -i, 2, compressed);
+    if (prefixes[pr1].items)
+      checkAddr(pr1, h1, key, -(i + 1), 2, compressed);
+    if (prefixes[pr2].items)
+      checkAddr(pr2, h2, key, -(i + 2), 2, compressed);
+    if (prefixes[pr3].items)
+      checkAddr(pr3, h3, key, -(i + 3), 2, compressed);
+
+  } else {
+
+    checkAddrSSE(h0, h1, h2, h3, -i, -(i + 1), -(i + 2), -(i + 3), key, 2, compressed);
+
+  }
+
+}
+
+// ----------------------------------------------------------------------------
+void VanitySearch::getCPUStartingKey(int thId,Int& key,Point& startP) {
+
+  if (rekey > 0) {
+    key.Rand(256);
+  } else {
+    key.Set(&startKey);
+    Int off((int64_t)thId);
+    off.ShiftL(64);
+    key.Add(&off);
+  }
+  Int km(&key);
+  km.Add((uint64_t)CPU_GRP_SIZE / 2);
+  startP = secp->ComputePublicKey(&km);
+  if(startPubKeySpecified)
+   startP = secp->AddDirect(startP,startPubKey);
+
+}
+
+void VanitySearch::FindKeyCPU(TH_PARAM *ph) {
+
+  // Global init
+  int thId = ph->threadId;
+  counters[thId] = 0;
+
+  // CPU Thread
+  IntGroup *grp = new IntGroup(CPU_GRP_SIZE/2+1);
+
+  // Group Init
+  Int  key;
+  Point startP;
+  getCPUStartingKey(thId,key,startP);
+
+  Int dx[CPU_GRP_SIZE/2+1];
+  Point pts[CPU_GRP_SIZE];
+
+  Int dy;
+  Int dyn;
+  Int _s;
+  Int _p;
+  Point pp;
+  Point pn;
+  grp->Set(dx);
+
+  ph->hasStarted = true;
+  ph->rekeyRequest = false;
+
+  while (!endOfSearch) {
+
+    if (ph->rekeyRequest) {
+      getCPUStartingKey(thId, key, startP);
+      ph->rekeyRequest = false;
+    }
+
+    // Fill group
+    int i;
+    int hLength = (CPU_GRP_SIZE / 2 - 1);
+
+    for (i = 0; i < hLength; i++) {
+      dx[i].ModSub(&Gn[i].x, &startP.x);
+    }
+    dx[i].ModSub(&Gn[i].x, &startP.x);  // For the first point
+    dx[i+1].ModSub(&_2Gn.x, &startP.x); // For the next center point
+
+    // Grouped ModInv
+    grp->ModInv();
+
+    // We use the fact that P + i*G and P - i*G has the same deltax, so the same inverse
+    // We compute key in the positive and negative way from the center of the group
+
+    // center point
+    pts[CPU_GRP_SIZE/2] = startP;
+
+    for (i = 0; i<hLength && !endOfSearch; i++) {
+
+      pp = startP;
+      pn = startP;
+
+      // P = startP + i*G
+      dy.ModSub(&Gn[i].y,&pp.y);
+
+      _s.ModMulK1(&dy, &dx[i]);       // s = (p2.y-p1.y)*inverse(p2.x-p1.x);
+      _p.ModSquareK1(&_s);            // _p = pow2(s)
+
+      pp.x.ModNeg();
+      pp.x.ModAdd(&_p);
+      pp.x.ModSub(&Gn[i].x);           // rx = pow2(s) - p1.x - p2.x;
+
+      pp.y.ModSub(&Gn[i].x, &pp.x);
+      pp.y.ModMulK1(&_s);
+      pp.y.ModSub(&Gn[i].y);           // ry = - p2.y - s*(ret.x-p2.x);
+
+      // P = startP - i*G  , if (x,y) = i*G then (x,-y) = -i*G
+      dyn.Set(&Gn[i].y);
+      dyn.ModNeg();
+      dyn.ModSub(&pn.y);
+
+      _s.ModMulK1(&dyn, &dx[i]);      // s = (p2.y-p1.y)*inverse(p2.x-p1.x);
+      _p.ModSquareK1(&_s);            // _p = pow2(s)
+
+      pn.x.ModNeg();
+      pn.x.ModAdd(&_p);
+      pn.x.ModSub(&Gn[i].x);          // rx = pow2(s) - p1.x - p2.x;
+
+      pn.y.ModSub(&Gn[i].x, &pn.x);
+      pn.y.ModMulK1(&_s);
+      pn.y.ModAdd(&Gn[i].y);          // ry = - p2.y - s*(ret.x-p2.x);
+
+      pts[CPU_GRP_SIZE/2 + (i+1)] = pp;
+      pts[CPU_GRP_SIZE/2 - (i+1)] = pn;
+
+    }
+
+    // First point (startP - (GRP_SZIE/2)*G)
+    pn = startP;
+    dyn.Set(&Gn[i].y);
+    dyn.ModNeg();
+    dyn.ModSub(&pn.y);
+
+    _s.ModMulK1(&dyn, &dx[i]);
+    _p.ModSquareK1(&_s);
+
+    pn.x.ModNeg();
+    pn.x.ModAdd(&_p);
+    pn.x.ModSub(&Gn[i].x);
+
+    pn.y.ModSub(&Gn[i].x, &pn.x);
+    pn.y.ModMulK1(&_s);
+    pn.y.ModAdd(&Gn[i].y);
+
+    pts[0] = pn;
+
+    // Next start point (startP + GRP_SIZE*G)
+    pp = startP;
+    dy.ModSub(&_2Gn.y, &pp.y);
+
+    _s.ModMulK1(&dy, &dx[i+1]);
+    _p.ModSquareK1(&_s);
+
+    pp.x.ModNeg();
+    pp.x.ModAdd(&_p);
+    pp.x.ModSub(&_2Gn.x);
+
+    pp.y.ModSub(&_2Gn.x, &pp.x);
+    pp.y.ModMulK1(&_s);
+    pp.y.ModSub(&_2Gn.y);
+    startP = pp;
+
+#if 0
+    // Check
+    {
+      bool wrong = false;
+      Point p0 = secp.ComputePublicKey(&key);
+      for (int i = 0; i < CPU_GRP_SIZE; i++) {
+        if (!p0.equals(pts[i])) {
+          wrong = true;
+          printf("[%d] wrong point\n",i);
+        }
+        p0 = secp.NextKey(p0);
+      }
+      if(wrong) exit(0);
+    }
+#endif
+
+    // Check addresses
+    if (useSSE) {
+
+      for (int i = 0; i < CPU_GRP_SIZE && !endOfSearch; i += 4) {
+
+        switch (searchMode) {
+          case SEARCH_COMPRESSED:
+            checkAddressesSSE(true, key, i, pts[i], pts[i + 1], pts[i + 2], pts[i + 3]);
+            break;
+          case SEARCH_UNCOMPRESSED:
+            checkAddressesSSE(false, key, i, pts[i], pts[i + 1], pts[i + 2], pts[i + 3]);
+            break;
+          case SEARCH_BOTH:
+            checkAddressesSSE(true, key, i, pts[i], pts[i + 1], pts[i + 2], pts[i + 3]);
+            checkAddressesSSE(false, key, i, pts[i], pts[i + 1], pts[i + 2], pts[i + 3]);
+            break;
+        }
+
+      }
+
+    } else {
+
+      for (int i = 0; i < CPU_GRP_SIZE && !endOfSearch; i ++) {
+
+        switch (searchMode) {
+        case SEARCH_COMPRESSED:
+          checkAddresses(true, key, i, pts[i]);
+          break;
+        case SEARCH_UNCOMPRESSED:
+          checkAddresses(false, key, i, pts[i]);
+          break;
+        case SEARCH_BOTH:
+          checkAddresses(true, key, i, pts[i]);
+          checkAddresses(false, key, i, pts[i]);
+          break;
+        }
+
+      }
+
+    }
+
+    key.Add((uint64_t)CPU_GRP_SIZE);
+    counters[thId]+= 6*CPU_GRP_SIZE; // Point + endo #1 + endo #2 + Symetric point + endo #1 + endo #2
+
+  }
+
+  ph->isRunning = false;
+
+}
+
+// ----------------------------------------------------------------------------
+
+void VanitySearch::getGPUStartingKeys(int thId, int groupSize, int nbThread, Int *keys, Point *p) {
+
+  for (int i = 0; i < nbThread; i++) {
+    if (rekey > 0) {
+      keys[i].Rand(256);
+    } else {
+      keys[i].Set(&startKey);
+      Int offT((uint64_t)i);
+      offT.ShiftL(80);
+      Int offG((uint64_t)thId);
+      offG.ShiftL(112);
+      keys[i].Add(&offT);
+      keys[i].Add(&offG);
+    }
+    Int k(keys + i);
+    // Starting key is at the middle of the group
+    k.Add((uint64_t)(groupSize / 2));
+    p[i] = secp->ComputePublicKey(&k);
+    if (startPubKeySpecified)
+      p[i] = secp->AddDirect(p[i], startPubKey);
+  }
+
+}
+
+void VanitySearch::FindKeyGPU(TH_PARAM *ph) {
+
+  bool ok = true;
+
+#ifdef WITHGPU
+
+  // Global init
+  int thId = ph->threadId;
+  GPUEngine g(ph->gridSizeX,ph->gridSizeY, ph->gpuId, maxFound, (rekey!=0));
+  int nbThread = g.GetNbThread();
+  Point *p = new Point[nbThread];
+  Int *keys = new Int[nbThread];
+  vector<ITEM> found;
+
+  printf("GPU: %s\n",g.deviceName.c_str());
+  if (hasCallbacks && callbacks.onGpuInfo) {
+    callbacks.onGpuInfo(g.deviceName);
+  }
+  emitLog("GPU: " + g.deviceName);
+
+  counters[thId] = 0;
+
+  getGPUStartingKeys(thId, g.GetGroupSize(), nbThread, keys, p);
+
+  g.SetSearchMode(searchMode);
+  g.SetSearchType(searchType);
+  if (onlyFull) {
+    g.SetPrefix(usedPrefixL,nbPrefix);
+  } else {
+    if (hasPattern) {
+      g.SetPattern(inputPrefixes[0].c_str());
+      if (searchType == BECH32) uploadActiveMultiPatterns(inputPrefixes);
+    }
+    else
+      g.SetPrefix(usedPrefix);
+  }
+
+  getGPUStartingKeys(thId, g.GetGroupSize(), nbThread, keys, p);
+  ok = g.SetKeys(p);
+  ph->rekeyRequest = false;
+
+  ph->hasStarted = true;
+
+  // GPU Thread
+  while (ok && !endOfSearch) {
+
+    if (ph->rekeyRequest) {
+      getGPUStartingKeys(thId, g.GetGroupSize(), nbThread, keys, p);
+      ok = g.SetKeys(p);
+      ph->rekeyRequest = false;
+    }
+
+    // Call kernel
+    ok = g.Launch(found);
+
+    for(int i=0;i<(int)found.size() && !endOfSearch;i++) {
+
+      ITEM it = found[i];
+      checkAddr(*(prefix_t *)(it.hash), it.hash, keys[it.thId], it.incr, it.endo, it.mode);
+
+    }
+
+    if (ok) {
+      for (int i = 0; i < nbThread; i++) {
+        keys[i].Add((uint64_t)STEP_SIZE);
+      }
+      counters[thId] += 6ULL * STEP_SIZE * nbThread; // Point +  endo1 + endo2 + symetrics
+    }
+
+  }
+
+  delete[] keys;
+  delete[] p;
+
+#else
+  ph->hasStarted = true;
+  printf("GPU code not compiled, use -DWITHGPU when compiling.\n");
+  emitLog("GPU code not compiled in this binary (CPU-only build).");
+#endif
+
+  ph->isRunning = false;
+
+}
+
+// ----------------------------------------------------------------------------
+
+bool VanitySearch::isAlive(TH_PARAM *p) {
+
+  bool isAlive = true;
+  int total = nbCPUThread + nbGPUThread;
+  for(int i=0;i<total;i++)
+    isAlive = isAlive && p[i].isRunning;
+
+  return isAlive;
+
+}
+
+// ----------------------------------------------------------------------------
+
+bool VanitySearch::hasStarted(TH_PARAM *p) {
+
+  bool hasStarted = true;
+  int total = nbCPUThread + nbGPUThread;
+  for (int i = 0; i < total; i++)
+    hasStarted = hasStarted && p[i].hasStarted;
+
+  return hasStarted;
+
+}
+
+// ----------------------------------------------------------------------------
+
+void VanitySearch::rekeyRequest(TH_PARAM *p) {
+
+  bool hasStarted = true;
+  int total = nbCPUThread + nbGPUThread;
+  for (int i = 0; i < total; i++)
+  p[i].rekeyRequest = true;
+
+}
+
+// ----------------------------------------------------------------------------
+
+uint64_t VanitySearch::getGPUCount() {
+
+  uint64_t count = 0;
+  for(int i=0;i<nbGPUThread;i++)
+    count += counters[0x80L+i];
+  return count;
+
+}
+
+uint64_t VanitySearch::getCPUCount() {
+
+  uint64_t count = 0;
+  for(int i=0;i<nbCPUThread;i++)
+    count += counters[i];
+  return count;
+
+}
+
+// ----------------------------------------------------------------------------
+
+void VanitySearch::Search(int nbThread,std::vector<int> gpuId,std::vector<int> gridSize) {
+
+  double t0;
+  double t1;
+  endOfSearch = false;
+  stoppedByUser = false;
+  nbCPUThread = nbThread;
+  nbGPUThread = (useGpu?(int)gpuId.size():0);
+  nbFoundKey = 0;
+
+  memset(counters,0,sizeof(counters));
+
+  printf("Number of CPU thread: %d\n", nbCPUThread);
+  emitLog("Starting search: " + std::to_string(nbCPUThread) + " CPU thread(s), " +
+          std::to_string(nbGPUThread) + " GPU device(s)");
+  emitLog("Base Key: " + (rekey > 0 ? ("Random rekey every " + std::to_string(rekey) + " Mkeys") : startKey.GetBase16()));
+
+  int totalTarget = 0;
+  if (hasPattern && searchType == BECH32) {
+    totalTarget = (int)inputPrefixes.size() * g_targetPerPattern;
+  } else if (hasPattern) {
+    totalTarget = (int)inputPrefixes.size();
+  } else {
+    totalTarget = (int)nbPrefix;
+  }
+
+  TH_PARAM *params = (TH_PARAM *)malloc((nbCPUThread + nbGPUThread) * sizeof(TH_PARAM));
+  memset(params,0,(nbCPUThread + nbGPUThread) * sizeof(TH_PARAM));
+
+  // Launch CPU threads
+  for (int i = 0; i < nbCPUThread; i++) {
+    params[i].obj = this;
+    params[i].threadId = i;
+    params[i].isRunning = true;
+
+#ifdef WIN64
+    DWORD thread_id;
+    CreateThread(NULL, 0, _FindKey, (void*)(params+i), 0, &thread_id);
+#else
+    pthread_t thread_id;
+    pthread_create(&thread_id, NULL, &_FindKey, (void*)(params+i));
+    pthread_detach(thread_id);
+#endif
+  }
+
+  // Launch GPU threads
+  for (int i = 0; i < nbGPUThread; i++) {
+    params[nbCPUThread+i].obj = this;
+    params[nbCPUThread+i].threadId = 0x80L+i;
+    params[nbCPUThread+i].isRunning = true;
+    params[nbCPUThread+i].gpuId = gpuId[i];
+    params[nbCPUThread+i].gridSizeX = gridSize[2*i];
+    params[nbCPUThread+i].gridSizeY = gridSize[2*i+1];
+#ifdef WIN64
+    DWORD thread_id;
+    CreateThread(NULL, 0, _FindKeyGPU, (void*)(params+(nbCPUThread+i)), 0, &thread_id);
+#else
+    pthread_t thread_id;
+    pthread_create(&thread_id, NULL, &_FindKeyGPU, (void*)(params+(nbCPUThread+i)));
+    pthread_detach(thread_id);
+#endif
+  }
+
+#ifndef WIN64
+  setvbuf(stdout, NULL, _IONBF, 0);
+#endif
+
+  uint64_t lastCount = 0;
+  uint64_t gpuCount = 0;
+  uint64_t lastGPUCount = 0;
+
+  // Key rate smoothing filter
+  #define FILTER_SIZE 8
+  double lastkeyRate[FILTER_SIZE];
+  double lastGpukeyRate[FILTER_SIZE];
+  uint32_t filterPos = 0;
+
+  double keyRate = 0.0;
+  double gpuKeyRate = 0.0;
+
+  memset(lastkeyRate,0,sizeof(lastkeyRate));
+  memset(lastGpukeyRate,0,sizeof(lastkeyRate));
+
+  // Wait that all threads have started
+  while (!hasStarted(params)) {
+    Timer::SleepMillis(100);
+  }
+
+  t0 = Timer::get_tick();
+  startTime = t0;
+
+  while (isAlive(params)) {
+
+    int delay = hasCallbacks ? 500 : 2000;
+    while (isAlive(params) && !endOfSearch && delay>0) {
+      Timer::SleepMillis(100);
+      delay -= 100;
+    }
+
+    gpuCount = getGPUCount();
+    uint64_t count = getCPUCount() + gpuCount;
+
+    t1 = Timer::get_tick();
+    double dt = t1 - t0;
+    if (dt <= 0.0) dt = 0.001;
+    keyRate = (double)(count - lastCount) / dt;
+    gpuKeyRate = (double)(gpuCount - lastGPUCount) / dt;
+    lastkeyRate[filterPos%FILTER_SIZE] = keyRate;
+    lastGpukeyRate[filterPos%FILTER_SIZE] = gpuKeyRate;
+    filterPos++;
+
+    // KeyRate smoothing
+    double avgKeyRate = 0.0;
+    double avgGpuKeyRate = 0.0;
+    uint32_t nbSample;
+    for (nbSample = 0; (nbSample < FILTER_SIZE) && (nbSample < filterPos); nbSample++) {
+      avgKeyRate += lastkeyRate[nbSample];
+      avgGpuKeyRate += lastGpukeyRate[nbSample];
+    }
+    avgKeyRate /= (double)(nbSample);
+    avgGpuKeyRate /= (double)(nbSample);
+
+    if (hasCallbacks && callbacks.onProgress) {
+      double elapsedSec = t1 - startTime;
+      double curDiff = getCurrentDifficulty();
+      double etaSec = (curDiff > 0.0 && avgKeyRate > 0.0) ? (curDiff / avgKeyRate) : -1.0;
+      callbacks.onProgress(avgKeyRate, avgGpuKeyRate, count, elapsedSec, etaSec, nbFoundKey.load(), totalTarget);
+    } else if (isAlive(params)) {
+      printf("\r[%.2f Mkey/s][GPU %.2f Mkey/s][Total 2^%.2f]%s[Found %d]  ",
+        avgKeyRate / 1000000.0, avgGpuKeyRate / 1000000.0,
+          log2((double)count), GetExpectedTime(avgKeyRate, (double)count).c_str(), nbFoundKey.load());
+    }
+
+    if (rekey > 0) {
+      if ((count - lastRekey) > (1000000 * rekey)) {
+        // Rekey request
+        rekeyRequest(params);
+        lastRekey = count;
+      }
+    }
+
+    lastCount = count;
+    lastGPUCount = gpuCount;
+    t0 = t1;
+
+  }
+
+  // Final progress update
+  if (hasCallbacks && callbacks.onProgress) {
+    uint64_t finalGpu = getGPUCount();
+    uint64_t finalCount = getCPUCount() + finalGpu;
+    double elapsedSec = Timer::get_tick() - startTime;
+    double avgRate = (elapsedSec > 0.0) ? ((double)finalCount / elapsedSec) : 0.0;
+    double avgGpuRate = (elapsedSec > 0.0) ? ((double)finalGpu / elapsedSec) : 0.0;
+    callbacks.onProgress(avgRate, avgGpuRate, finalCount, elapsedSec, 0.0, nbFoundKey.load(), totalTarget);
+  }
+
+  free(params);
+
+  if (hasCallbacks && callbacks.onFinished) {
+    callbacks.onFinished(stoppedByUser.load());
+  }
+
+}
+
+// ----------------------------------------------------------------------------
+
+string VanitySearch::GetHex(vector<unsigned char> &buffer) {
+
+  string ret;
+
+  char tmp[128];
+  for (int i = 0; i < (int)buffer.size(); i++) {
+    sprintf(tmp,"%02X",buffer[i]);
+    ret.append(tmp);
+  }
+
+  return ret;
+
+}

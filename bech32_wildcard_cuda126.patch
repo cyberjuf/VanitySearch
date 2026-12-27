@@ -1,0 +1,275 @@
+diff --git a/GPU/GPUBase58.h b/GPU/GPUBase58.h
+index 1111111..2222222 100644
+--- a/GPU/GPUBase58.h
++++ b/GPU/GPUBase58.h
+@@ -18,6 +18,19 @@
+ // Base58
+ // ---------------------------------------------------------------------------------
+ 
++__device__ __constant__ const char pszBech32[33] = "qpzry9x8gf2tvdw0s3jn54khce6mua7l";
++
++__device__ __forceinline__ uint32_t _Bech32PolymodStep(uint32_t pre) {
++  uint8_t b = pre >> 25;
++  return ((pre & 0x1FFFFFFu) << 5) ^
++         (-((b >> 0) & 1u) & 0x3b6a57b2u) ^
++         (-((b >> 1) & 1u) & 0x26508e6du) ^
++         (-((b >> 2) & 1u) & 0x1ea119fau) ^
++         (-((b >> 3) & 1u) & 0x3d4233ddu) ^
++         (-((b >> 4) & 1u) & 0x2a1462b3u);
++}
++
+ __device__ __constant__ char *pszBase58 = (char *)"123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
+ 
+ __device__ __constant__ int8_t b58digits_map[] = {
+@@ -33,6 +46,43 @@ __device__ __constant__ int8_t b58digits_map[] = {
+ 
+ __device__ __noinline__ void _GetAddress(int type,uint32_t *hash,char *b58Add) {
+ 
++  if (type == BECH32) {
++    const uint8_t *bytes = (const uint8_t *)hash;
++    uint8_t d[32];
++
++    // 20-byte witness program (160 bits) -> 32 x 5-bit symbols
++    #pragma unroll
++    for (int c = 0; c < 4; c++) {
++      const uint8_t *b = bytes + c * 5;
++      uint8_t *g = d + c * 8;
++      g[0] = (b[0] >> 3) & 31;
++      g[1] = ((b[0] & 7) << 2) | (b[1] >> 6);
++      g[2] = (b[1] >> 1) & 31;
++      g[3] = ((b[1] & 1) << 4) | (b[2] >> 4);
++      g[4] = ((b[2] & 15) << 1) | (b[3] >> 7);
++      g[5] = (b[3] >> 2) & 31;
++      g[6] = ((b[3] & 3) << 3) | (b[4] >> 5);
++      g[7] = b[4] & 31;
++    }
++
++    // BIP-173 polymod for HRP "bc" ({3,3,0,2,3}) + witness version 0
++    uint32_t chk = 1;
++    const uint8_t hrpVer[6] = {3, 3, 0, 2, 3, 0};
++    #pragma unroll
++    for (int i = 0; i < 6; i++) chk = _Bech32PolymodStep(chk) ^ hrpVer[i];
++    #pragma unroll
++    for (int i = 0; i < 32; i++) chk = _Bech32PolymodStep(chk) ^ d[i];
++    #pragma unroll
++    for (int i = 0; i < 6; i++) chk = _Bech32PolymodStep(chk);
++    chk ^= 1u;
++
++    b58Add[0] = 'b'; b58Add[1] = 'c'; b58Add[2] = '1'; b58Add[3] = 'q';
++    #pragma unroll
++    for (int i = 0; i < 32; i++) b58Add[4 + i] = pszBech32[d[i]];
++    #pragma unroll
++    for (int i = 0; i < 6; i++) b58Add[36 + i] = pszBech32[(chk >> (5 * (5 - i))) & 31];
++    b58Add[42] = '\0';
++    return;
++  }
++
+   uint32_t addBytes[16];
+   uint32_t s[16];
+   unsigned char A[25];
+diff --git a/GPU/GPUCompute.h b/GPU/GPUCompute.h
+index 1111111..2222222 100644
+--- a/GPU/GPUCompute.h
++++ b/GPU/GPUCompute.h
+@@ -89,29 +89,29 @@ __device__ __noinline__ void CheckPoint(uint32_t *_h, int32_t incr, int32_t endo
+ 
+ // -----------------------------------------------------------------------------------------
+ 
+-#define CHECK_POINT(_h,incr,endo,mode)  CheckPoint(_h,incr,endo,mode,prefix,lookup32,maxFound,out,P2PKH)
++#define CHECK_POINT(_h,incr,endo,mode,type)  CheckPoint(_h,incr,endo,mode,prefix,lookup32,maxFound,out,type)
+ #define CHECK_POINT_P2SH(_h,incr,endo,mode)  CheckPoint(_h,incr,endo,mode,prefix,lookup32,maxFound,out,P2SH)
+ 
+ __device__ __noinline__ void CheckHashComp(prefix_t *prefix, uint64_t *px, uint8_t isOdd, int32_t incr,
+-                                           uint32_t *lookup32, uint32_t maxFound, uint32_t *out) {
++                                           uint32_t *lookup32, uint32_t maxFound, uint32_t *out, int type = P2PKH) {
+ 
+   uint32_t   h[5];
+   uint64_t   pe1x[4];
+   uint64_t   pe2x[4];
+ 
+   _GetHash160Comp(px, isOdd, (uint8_t *)h);
+-  CHECK_POINT(h, incr, 0, true);
++  CHECK_POINT(h, incr, 0, true, type);
+   _ModMult(pe1x, px, _beta);
+   _GetHash160Comp(pe1x, isOdd, (uint8_t *)h);
+-  CHECK_POINT(h, incr, 1, true);
++  CHECK_POINT(h, incr, 1, true, type);
+   _ModMult(pe2x, px, _beta2);
+   _GetHash160Comp(pe2x, isOdd, (uint8_t *)h);
+-  CHECK_POINT(h, incr, 2, true);
++  CHECK_POINT(h, incr, 2, true, type);
+ 
+   _GetHash160Comp(px, !isOdd, (uint8_t *)h);
+-  CHECK_POINT(h, -incr, 0, true);
++  CHECK_POINT(h, -incr, 0, true, type);
+   _GetHash160Comp(pe1x, !isOdd, (uint8_t *)h);
+-  CHECK_POINT(h, -incr, 1, true);
++  CHECK_POINT(h, -incr, 1, true, type);
+   _GetHash160Comp(pe2x, !isOdd, (uint8_t *)h);
+-  CHECK_POINT(h, -incr, 2, true);
++  CHECK_POINT(h, -incr, 2, true, type);
+ 
+ 
+ }
+@@ -143,7 +143,7 @@ __device__ __noinline__ void CheckHashP2SHComp(prefix_t *prefix, uint64_t *px, u
+ // -----------------------------------------------------------------------------------------
+ 
+ __device__ __noinline__ void CheckHashUncomp(prefix_t *prefix, uint64_t *px, uint64_t *py, int32_t incr,
+-                                             uint32_t *lookup32, uint32_t maxFound, uint32_t *out) {
++                                             uint32_t *lookup32, uint32_t maxFound, uint32_t *out, int type = P2PKH) {
+ 
+   uint32_t   h[5];
+   uint64_t   pe1x[4];
+@@ -151,22 +151,22 @@ __device__ __noinline__ void CheckHashUncomp(prefix_t *prefix, uint64_t *px, uin
+   uint64_t   pyn[4];
+ 
+   _GetHash160(px, py, (uint8_t *)h);
+-  CHECK_POINT(h, incr, 0, false);
++  CHECK_POINT(h, incr, 0, false, type);
+   _ModMult(pe1x, px, _beta);
+   _GetHash160(pe1x, py, (uint8_t *)h);
+-  CHECK_POINT(h, incr, 1, false);
++  CHECK_POINT(h, incr, 1, false, type);
+   _ModMult(pe2x, px, _beta2);
+   _GetHash160(pe2x, py, (uint8_t *)h);
+-  CHECK_POINT(h, incr, 2, false);
++  CHECK_POINT(h, incr, 2, false, type);
+ 
+   ModNeg256(pyn,py);
+ 
+   _GetHash160(px, pyn, (uint8_t *)h);
+-  CHECK_POINT(h, -incr, 0, false);
++  CHECK_POINT(h, -incr, 0, false, type);
+   _GetHash160(pe1x, pyn, (uint8_t *)h);
+-  CHECK_POINT(h, -incr, 1, false);
++  CHECK_POINT(h, -incr, 1, false, type);
+   _GetHash160(pe2x, pyn, (uint8_t *)h);
+-  CHECK_POINT(h, -incr, 2, false);
++  CHECK_POINT(h, -incr, 2, false, type);
+ 
+ }
+ 
+@@ -200,18 +200,18 @@ __device__ __noinline__ void CheckHashP2SHUncomp(prefix_t *prefix, uint64_t *px,
+ // -----------------------------------------------------------------------------------------
+ 
+ __device__ __noinline__ void CheckHash(uint32_t mode, prefix_t *prefix, uint64_t *px, uint64_t *py, int32_t incr,
+-                                       uint32_t *lookup32, uint32_t maxFound, uint32_t *out) {
++                                       uint32_t *lookup32, uint32_t maxFound, uint32_t *out, int type = P2PKH) {
+ 
+   switch (mode) {
+   case SEARCH_COMPRESSED:
+-    CheckHashComp(prefix, px, (uint8_t)(py[0] & 1), incr, lookup32, maxFound, out);
++    CheckHashComp(prefix, px, (uint8_t)(py[0] & 1), incr, lookup32, maxFound, out, type);
+     break;
+   case SEARCH_UNCOMPRESSED:
+-    CheckHashUncomp(prefix, px, py, incr, lookup32, maxFound, out);
++    CheckHashUncomp(prefix, px, py, incr, lookup32, maxFound, out, type);
+     break;
+   case SEARCH_BOTH:
+-    CheckHashComp(prefix, px, (uint8_t)(py[0] & 1), incr, lookup32, maxFound, out);
+-    CheckHashUncomp(prefix, px, py, incr, lookup32, maxFound, out);
++    CheckHashComp(prefix, px, (uint8_t)(py[0] & 1), incr, lookup32, maxFound, out, type);
++    CheckHashUncomp(prefix, px, py, incr, lookup32, maxFound, out, type);
+     break;
+   }
+ 
+@@ -234,12 +234,12 @@ __device__ __noinline__ void CheckP2SHHash(uint32_t mode, prefix_t *prefix, uint
+ 
+ }
+ 
+-#define CHECK_PREFIX(incr) CheckHash(mode, sPrefix, px, py, j*GRP_SIZE + (incr), lookup32, maxFound, out)
++#define CHECK_PREFIX(incr) CheckHash(mode, sPrefix, px, py, j*GRP_SIZE + (incr), lookup32, maxFound, out, type)
+ 
+ // -----------------------------------------------------------------------------------------
+ 
+ __device__ void ComputeKeys(uint32_t mode, uint64_t *startx, uint64_t *starty,
+-                            prefix_t *sPrefix, uint32_t *lookup32, uint32_t maxFound, uint32_t *out) {
++                            prefix_t *sPrefix, uint32_t *lookup32, uint32_t maxFound, uint32_t *out, int type = P2PKH) {
+ 
+   uint64_t dx[GRP_SIZE/2+1][4];
+   uint64_t px[4];
+diff --git a/GPU/GPUEngine.cu b/GPU/GPUEngine.cu
+index 1111111..2222222 100644
+--- a/GPU/GPUEngine.cu
++++ b/GPU/GPUEngine.cu
+@@ -63,6 +63,13 @@ __global__ void comp_keys_pattern(uint32_t mode, prefix_t *pattern, uint64_t *ke
+ 
+ }
+ 
++__global__ void comp_keys_bech32_pattern(uint32_t mode, prefix_t *pattern, uint64_t *keys, uint32_t maxFound, uint32_t *found) {
++
++  int xPtr = (blockIdx.x*blockDim.x) * 8;
++  int yPtr = xPtr + 4 * blockDim.x;
++  ComputeKeys(mode, keys + xPtr, keys + yPtr, NULL, (uint32_t *)pattern, maxFound, found, BECH32);
++
++}
++
+ __global__ void comp_keys_p2sh_pattern(uint32_t mode, prefix_t *pattern, uint64_t *keys, uint32_t maxFound, uint32_t *found) {
+ 
+   int xPtr = (blockIdx.x*blockDim.x) * 8;
+@@ -335,12 +342,12 @@ bool GPUEngine::callKernel() {
+     // P2PKH or BECH32
+     if (hasPattern) {
+       if (searchType == BECH32) {
+-        // TODO
+-        printf("GPUEngine: (TODO) BECH32 not yet supported with wildard\n");
+-        return false;
++        comp_keys_bech32_pattern << < nbThread / nbThreadPerGroup, nbThreadPerGroup >> >
++          (searchMode, inputPrefix, inputKey, maxFound, outputPrefix);
++      } else {
++        comp_keys_pattern << < nbThread / nbThreadPerGroup, nbThreadPerGroup >> >
++          (searchMode, inputPrefix, inputKey, maxFound, outputPrefix);
+       }
+-      comp_keys_pattern << < nbThread / nbThreadPerGroup, nbThreadPerGroup >> >
+-        (searchMode, inputPrefix, inputKey, maxFound, outputPrefix);
+     } else {
+       if (searchMode == SEARCH_COMPRESSED) {
+         comp_keys_comp << < nbThread / nbThreadPerGroup, nbThreadPerGroup >> >
+diff --git a/Makefile b/Makefile
+index 1111111..2222222 100644
+--- a/Makefile
++++ b/Makefile
+@@ -27,8 +27,8 @@ OBJET = $(addprefix $(OBJDIR)/, \
+ endif
+ 
+ CXX        = g++
+-CUDA       = /usr/local/cuda-8.0
+-CXXCUDA    = /usr/bin/g++-4.8
++CUDA       ?= /opt/cuda
++CXXCUDA    ?= g++
+ NVCC       = $(CUDA)/bin/nvcc
+ # nvcc requires joint notation w/o dot, i.e. "5.2" -> "52"
+ ccap       = $(shell echo $(CCAP) | tr -d '.')
+@@ -50,10 +50,10 @@ endif
+ ifdef gpu
+ ifdef debug
+ $(OBJDIR)/GPU/GPUEngine.o: GPU/GPUEngine.cu
+-	$(NVCC) -G -maxrregcount=0 --ptxas-options=-v --compile --compiler-options -fPIC -ccbin $(CXXCUDA) -m64 -g -I$(CUDA)/include -gencode=arch=compute_$(ccap),code=sm_$(ccap) -o $(OBJDIR)/GPU/GPUEngine.o -c GPU/GPUEngine.cu
++	$(NVCC) -allow-unsupported-compiler -G -maxrregcount=0 --ptxas-options=-v --compile --compiler-options -fPIC -ccbin $(CXXCUDA) -m64 -g -I$(CUDA)/include -gencode=arch=compute_$(ccap),code=sm_$(ccap) -o $(OBJDIR)/GPU/GPUEngine.o -c GPU/GPUEngine.cu
+ else
+ $(OBJDIR)/GPU/GPUEngine.o: GPU/GPUEngine.cu
+-	$(NVCC) -maxrregcount=0 --ptxas-options=-v --compile --compiler-options -fPIC -ccbin $(CXXCUDA) -m64 -O2 -I$(CUDA)/include -gencode=arch=compute_$(ccap),code=sm_$(ccap) -o $(OBJDIR)/GPU/GPUEngine.o -c GPU/GPUEngine.cu
++	$(NVCC) -allow-unsupported-compiler -maxrregcount=0 --ptxas-options=-v --compile --compiler-options -fPIC -ccbin $(CXXCUDA) -m64 -O2 -I$(CUDA)/include -gencode=arch=compute_$(ccap),code=sm_$(ccap) -o $(OBJDIR)/GPU/GPUEngine.o -c GPU/GPUEngine.cu
+ endif
+ endif
+ 
+diff --git a/Vanity.cpp b/Vanity.cpp
+index 1111111..2222222 100644
+--- a/Vanity.cpp
++++ b/Vanity.cpp
+@@ -194,6 +194,7 @@ VanitySearch::VanitySearch(Secp256K1 *secp, vector<std::string> &inputPrefixes,s
+   } else {
+ 
+     // Wild card search
++    onlyFull = false;
+     switch (inputPrefixes[0].data()[0]) {
+ 
+     case '1':
+@@ -204,6 +205,7 @@ VanitySearch::VanitySearch(Secp256K1 *secp, vector<std::string> &inputPrefixes,s
+     case 'b':
+     case 'B':
+       searchType = BECH32;
++      std::transform(inputPrefixes[0].begin(), inputPrefixes[0].end(), inputPrefixes[0].begin(), ::tolower);
+       break;
+ 
+     default:
