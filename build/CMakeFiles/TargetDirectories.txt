@@ -1,5 +1,0 @@
-/home/cyberjuf/Projects/VanitySearch/build/CMakeFiles/vanitysearch_core.dir
-/home/cyberjuf/Projects/VanitySearch/build/CMakeFiles/VanitySearch.dir
-/home/cyberjuf/Projects/VanitySearch/build/CMakeFiles/VanitySearchGUI.dir
-/home/cyberjuf/Projects/VanitySearch/build/CMakeFiles/edit_cache.dir
-/home/cyberjuf/Projects/VanitySearch/build/CMakeFiles/rebuild_cache.dir
