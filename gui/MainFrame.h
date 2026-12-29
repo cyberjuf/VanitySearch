@@ -62,6 +62,8 @@ private:
   void OnImportPatterns(wxCommandEvent &evt);
   void OnExportPatterns(wxCommandEvent &evt);
   void OnPatternInputChanged(wxCommandEvent &evt);
+  void OnCpuThreadsChanged(wxSpinEvent &evt);
+  void OnCaseInsensitiveChanged(wxCommandEvent &evt);
   void OnBrowseOutput(wxCommandEvent &evt);
   void OnOpenOutputFile(wxCommandEvent &evt);
   void OnToggleSaveOutput(wxCommandEvent &evt);

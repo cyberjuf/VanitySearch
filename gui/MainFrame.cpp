@@ -23,7 +23,27 @@ enum {
   ID_TOOL_RECONSTRUCT,
   ID_HELP_DIFFICULTY,
   ID_START_SEARCH,
-  ID_STOP_SEARCH
+  ID_STOP_SEARCH,
+  ID_OPEN_OUTPUT,
+  ID_PATTERN_INPUT,
+  ID_CPU_THREAD_SPIN,
+  ID_CASE_INSENSITIVE,
+  ID_MASK_KEYS,
+  ID_COPY_ADDRESS,
+  ID_COPY_WIF,
+  ID_COPY_HEX,
+  ID_CLEAR_RESULTS,
+  ID_RESULTS_LIST,
+  ID_CLEAR_LOG,
+  ID_ADD_PATTERN,
+  ID_REMOVE_PATTERN,
+  ID_CLEAR_PATTERNS,
+  ID_IMPORT_PATTERN_BUTTON,
+  ID_EXPORT_PATTERN_BUTTON,
+  ID_BROWSE_OUTPUT_BUTTON,
+  ID_SAVE_OUTPUT_CHECK,
+  ID_USE_GPU_CHECK,
+  ID_TARGET_SPIN
 };
 
 wxString FormatBig(double val) {
@@ -78,6 +98,9 @@ void CopyString(wxWindow *parent, const wxString &value, const wxString &label) 
 
 wxBEGIN_EVENT_TABLE(MainFrame, wxFrame)
   EVT_CLOSE(MainFrame::OnClose)
+  EVT_BUTTON(ID_START_SEARCH, MainFrame::OnStartSearch)
+  EVT_BUTTON(ID_STOP_SEARCH, MainFrame::OnStopSearch)
+  EVT_BUTTON(ID_OPEN_OUTPUT, MainFrame::OnOpenOutputFile)
   EVT_MENU(ID_LOAD_PATTERNS, MainFrame::OnImportPatterns)
   EVT_MENU(ID_SAVE_PATTERNS, MainFrame::OnExportPatterns)
   EVT_MENU(ID_CHOOSE_OUTPUT, MainFrame::OnBrowseOutput)
@@ -87,6 +110,26 @@ wxBEGIN_EVENT_TABLE(MainFrame, wxFrame)
   EVT_MENU(ID_TOOL_RECONSTRUCT, MainFrame::OnOpenReconstructTool)
   EVT_MENU(ID_HELP_DIFFICULTY, MainFrame::OnOpenDifficultyGuide)
   EVT_MENU(wxID_ABOUT, MainFrame::OnAbout)
+  EVT_TEXT(ID_PATTERN_INPUT, MainFrame::OnPatternInputChanged)
+  EVT_TEXT_ENTER(ID_PATTERN_INPUT, MainFrame::OnAddPattern)
+  EVT_CHECKBOX(ID_CASE_INSENSITIVE, MainFrame::OnCaseInsensitiveChanged)
+  EVT_SPINCTRL(ID_CPU_THREAD_SPIN, MainFrame::OnCpuThreadsChanged)
+  EVT_CHECKBOX(ID_MASK_KEYS, MainFrame::OnToggleMaskKeys)
+  EVT_BUTTON(ID_COPY_ADDRESS, MainFrame::OnCopySelectedAddress)
+  EVT_BUTTON(ID_COPY_WIF, MainFrame::OnCopySelectedWif)
+  EVT_BUTTON(ID_COPY_HEX, MainFrame::OnCopySelectedHex)
+  EVT_BUTTON(ID_CLEAR_RESULTS, MainFrame::OnClearResults)
+  EVT_LIST_ITEM_ACTIVATED(ID_RESULTS_LIST, MainFrame::OnResultActivated)
+  EVT_BUTTON(ID_CLEAR_LOG, MainFrame::OnClearLog)
+  EVT_BUTTON(ID_ADD_PATTERN, MainFrame::OnAddPattern)
+  EVT_BUTTON(ID_REMOVE_PATTERN, MainFrame::OnRemovePattern)
+  EVT_BUTTON(ID_CLEAR_PATTERNS, MainFrame::OnClearPatterns)
+  EVT_BUTTON(ID_IMPORT_PATTERN_BUTTON, MainFrame::OnImportPatterns)
+  EVT_BUTTON(ID_EXPORT_PATTERN_BUTTON, MainFrame::OnExportPatterns)
+  EVT_BUTTON(ID_BROWSE_OUTPUT_BUTTON, MainFrame::OnBrowseOutput)
+  EVT_CHECKBOX(ID_SAVE_OUTPUT_CHECK, MainFrame::OnToggleSaveOutput)
+  EVT_CHECKBOX(ID_USE_GPU_CHECK, MainFrame::OnToggleGpu)
+  EVT_SPINCTRL(ID_TARGET_SPIN, MainFrame::OnTargetChanged)
 wxEND_EVENT_TABLE()
 
 // ----------------------------------------------------------------------------
@@ -243,7 +286,7 @@ wxPanel *MainFrame::BuildTelemetryHeader(wxWindow *parent) {
 
   wxBoxSizer *subBtns = new wxBoxSizer(wxHORIZONTAL);
   m_stopBtn = new wxButton(header, ID_STOP_SEARCH, "Stop", wxDefaultPosition, wxSize(70, 28));
-  m_openOutBtn = new wxButton(header, wxID_ANY, "Results", wxDefaultPosition, wxSize(70, 28));
+  m_openOutBtn = new wxButton(header, ID_OPEN_OUTPUT, "Results", wxDefaultPosition, wxSize(70, 28));
   subBtns->Add(m_stopBtn, 1, wxEXPAND | wxRIGHT, 5);
   subBtns->Add(m_openOutBtn, 1, wxEXPAND);
 
@@ -257,10 +300,6 @@ wxPanel *MainFrame::BuildTelemetryHeader(wxWindow *parent) {
   outer->Add(m_progressGauge, 0, wxEXPAND | wxTOP, 8);
 
   header->SetSizer(outer);
-
-  m_startBtn->Bind(wxEVT_BUTTON, &MainFrame::OnStartSearch, this);
-  m_stopBtn->Bind(wxEVT_BUTTON, &MainFrame::OnStopSearch, this);
-  m_openOutBtn->Bind(wxEVT_BUTTON, &MainFrame::OnOpenOutputFile, this);
 
   m_kpiSpeed->SetLabel("0.00 Mkey/s");
   m_kpiSpeedSub->SetLabel("Idle");
@@ -288,12 +327,12 @@ wxPanel *MainFrame::BuildLeftConfigPanel(wxWindow *parent) {
   wxWindow *patParent = patBox->GetStaticBox();
 
   wxBoxSizer *addRow = new wxBoxSizer(wxHORIZONTAL);
-  m_patternInput = new wxTextCtrl(patParent, wxID_ANY, wxEmptyString,
+  m_patternInput = new wxTextCtrl(patParent, ID_PATTERN_INPUT, wxEmptyString,
                                   wxDefaultPosition, wxDefaultSize, wxTE_PROCESS_ENTER);
   m_patternInput->SetHint("e.g. bc1q*puppy or bc1qpuppy*pup or 1Love");
   wxFont mono(9, wxFONTFAMILY_TELETYPE, wxFONTSTYLE_NORMAL, wxFONTWEIGHT_NORMAL);
   m_patternInput->SetFont(mono);
-  m_addPatBtn = new wxButton(patParent, wxID_ANY, "Add");
+  m_addPatBtn = new wxButton(patParent, ID_ADD_PATTERN, "Add");
   addRow->Add(m_patternInput, 1, wxEXPAND | wxRIGHT, 6);
   addRow->Add(m_addPatBtn, 0);
   patBox->Add(addRow, 0, wxEXPAND | wxALL, 6);
@@ -313,10 +352,10 @@ wxPanel *MainFrame::BuildLeftConfigPanel(wxWindow *parent) {
   patBox->Add(m_patternList, 1, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, 6);
 
   wxBoxSizer *patBtns = new wxBoxSizer(wxHORIZONTAL);
-  m_importPatBtn = new wxButton(patParent, wxID_ANY, "Import...");
-  m_exportPatBtn = new wxButton(patParent, wxID_ANY, "Export...");
-  m_removePatBtn = new wxButton(patParent, wxID_ANY, "Remove");
-  m_clearPatBtn = new wxButton(patParent, wxID_ANY, "Clear");
+  m_importPatBtn = new wxButton(patParent, ID_IMPORT_PATTERN_BUTTON, "Import...");
+  m_exportPatBtn = new wxButton(patParent, ID_EXPORT_PATTERN_BUTTON, "Export...");
+  m_removePatBtn = new wxButton(patParent, ID_REMOVE_PATTERN, "Remove");
+  m_clearPatBtn = new wxButton(patParent, ID_CLEAR_PATTERNS, "Clear");
   patBtns->Add(m_importPatBtn, 1, wxEXPAND | wxRIGHT, 4);
   patBtns->Add(m_exportPatBtn, 1, wxEXPAND | wxRIGHT, 4);
   patBtns->Add(m_removePatBtn, 1, wxEXPAND | wxRIGHT, 4);
@@ -342,7 +381,7 @@ wxPanel *MainFrame::BuildLeftConfigPanel(wxWindow *parent) {
   optGrid->Add(m_addrModeChoice, 1, wxEXPAND);
 
   optGrid->Add(new wxStaticText(optParent, wxID_ANY, "Target per Pattern (-n):"), 0, wxALIGN_CENTER_VERTICAL);
-  m_targetSpin = new wxSpinCtrl(optParent, wxID_ANY, "4", wxDefaultPosition, wxDefaultSize,
+  m_targetSpin = new wxSpinCtrl(optParent, ID_TARGET_SPIN, "4", wxDefaultPosition, wxDefaultSize,
                                 wxSP_ARROW_KEYS, 1, 10000, 4);
   optGrid->Add(m_targetSpin, 1, wxEXPAND);
 
@@ -352,17 +391,17 @@ wxPanel *MainFrame::BuildLeftConfigPanel(wxWindow *parent) {
   m_stopWhenFoundChk->SetValue(true);
   optBox->Add(m_stopWhenFoundChk, 0, wxLEFT | wxRIGHT | wxBOTTOM, 6);
 
-  m_caseInsensitiveChk = new wxCheckBox(optParent, wxID_ANY, "Case-insensitive search (-c, Base58 only)");
+  m_caseInsensitiveChk = new wxCheckBox(optParent, ID_CASE_INSENSITIVE, "Case-insensitive search (-c, Base58 only)");
   m_caseInsensitiveChk->SetValue(false);
   optBox->Add(m_caseInsensitiveChk, 0, wxLEFT | wxRIGHT | wxBOTTOM, 6);
 
-  m_saveOutputChk = new wxCheckBox(optParent, wxID_ANY, "Save matches to file (-o, recommended)");
+  m_saveOutputChk = new wxCheckBox(optParent, ID_SAVE_OUTPUT_CHECK, "Save matches to file (-o, recommended)");
   m_saveOutputChk->SetValue(true);
   optBox->Add(m_saveOutputChk, 0, wxLEFT | wxRIGHT | wxBOTTOM, 4);
 
   wxBoxSizer *outRow = new wxBoxSizer(wxHORIZONTAL);
   m_outputFileCtrl = new wxTextCtrl(optParent, wxID_ANY, "found.txt");
-  m_browseOutBtn = new wxButton(optParent, wxID_ANY, "Browse...");
+  m_browseOutBtn = new wxButton(optParent, ID_BROWSE_OUTPUT_BUTTON, "Browse...");
   outRow->Add(m_outputFileCtrl, 1, wxEXPAND | wxRIGHT, 6);
   outRow->Add(m_browseOutBtn, 0);
   optBox->Add(outRow, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, 6);
@@ -378,7 +417,7 @@ wxPanel *MainFrame::BuildLeftConfigPanel(wxWindow *parent) {
   wxStaticBoxSizer *hwBox = new wxStaticBoxSizer(wxVERTICAL, advTab, "Compute Hardware");
   wxWindow *hwParent = hwBox->GetStaticBox();
 
-  m_useGpuChk = new wxCheckBox(hwParent, wxID_ANY, "Enable CUDA GPU Acceleration (-gpu)");
+  m_useGpuChk = new wxCheckBox(hwParent, ID_USE_GPU_CHECK, "Enable CUDA GPU Acceleration (-gpu)");
 #ifdef WITHGPU
   m_useGpuChk->SetValue(true);
 #else
@@ -400,7 +439,7 @@ wxPanel *MainFrame::BuildLeftConfigPanel(wxWindow *parent) {
 #endif
 
   hwGrid->Add(new wxStaticText(hwParent, wxID_ANY, "CPU Threads (-t, 0 = Pure GPU):"), 0, wxALIGN_CENTER_VERTICAL);
-  m_cpuThreadSpin = new wxSpinCtrl(hwParent, wxID_ANY, wxString::Format("%d", defaultThreads),
+  m_cpuThreadSpin = new wxSpinCtrl(hwParent, ID_CPU_THREAD_SPIN, wxString::Format("%d", defaultThreads),
                                    wxDefaultPosition, wxDefaultSize, wxSP_ARROW_KEYS, 0, 256, defaultThreads);
   hwGrid->Add(m_cpuThreadSpin, 1, wxEXPAND);
 
@@ -464,22 +503,7 @@ wxPanel *MainFrame::BuildLeftConfigPanel(wxWindow *parent) {
   sizer->Add(leftNb, 1, wxEXPAND);
   panel->SetSizer(sizer);
 
-  // Bind events
-  m_patternInput->Bind(wxEVT_TEXT, &MainFrame::OnPatternInputChanged, this);
-  m_patternInput->Bind(wxEVT_TEXT_ENTER, &MainFrame::OnAddPattern, this);
-  m_addPatBtn->Bind(wxEVT_BUTTON, &MainFrame::OnAddPattern, this);
-  m_removePatBtn->Bind(wxEVT_BUTTON, &MainFrame::OnRemovePattern, this);
-  m_clearPatBtn->Bind(wxEVT_BUTTON, &MainFrame::OnClearPatterns, this);
-  m_importPatBtn->Bind(wxEVT_BUTTON, &MainFrame::OnImportPatterns, this);
-  m_exportPatBtn->Bind(wxEVT_BUTTON, &MainFrame::OnExportPatterns, this);
-  m_browseOutBtn->Bind(wxEVT_BUTTON, &MainFrame::OnBrowseOutput, this);
-  m_saveOutputChk->Bind(wxEVT_CHECKBOX, &MainFrame::OnToggleSaveOutput, this);
-  m_useGpuChk->Bind(wxEVT_CHECKBOX, &MainFrame::OnToggleGpu, this);
-  m_cpuThreadSpin->Bind(wxEVT_SPINCTRL, [this](wxSpinEvent &) { UpdateStatusBarMode(); });
-  m_targetSpin->Bind(wxEVT_SPINCTRL, &MainFrame::OnTargetChanged, this);
-  m_caseInsensitiveChk->Bind(wxEVT_CHECKBOX, [this](wxCommandEvent &) {
-    UpdateValidationHint();
-  });
+  // Control events are declared in the MainFrame event table.
 
   // Sync GPU-dependent field enabled states
   wxCommandEvent dummy;
@@ -487,6 +511,10 @@ wxPanel *MainFrame::BuildLeftConfigPanel(wxWindow *parent) {
 
   return panel;
 }
+
+void MainFrame::OnCpuThreadsChanged(wxSpinEvent &) { UpdateStatusBarMode(); }
+
+void MainFrame::OnCaseInsensitiveChanged(wxCommandEvent &) { UpdateValidationHint(); }
 
 wxPanel *MainFrame::BuildRightResultsPanel(wxWindow *parent) {
   wxPanel *panel = new wxPanel(parent);
@@ -499,14 +527,14 @@ wxPanel *MainFrame::BuildRightResultsPanel(wxWindow *parent) {
   wxBoxSizer *rSizer = new wxBoxSizer(wxVERTICAL);
 
   wxBoxSizer *resToolbar = new wxBoxSizer(wxHORIZONTAL);
-  m_maskKeysChk = new wxCheckBox(resTab, wxID_ANY, "Mask private keys");
+  m_maskKeysChk = new wxCheckBox(resTab, ID_MASK_KEYS, "Mask private keys");
   m_maskKeysChk->SetValue(true);
   resToolbar->Add(m_maskKeysChk, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, 12);
 
-  wxButton *copyAddrBtn = new wxButton(resTab, wxID_ANY, "Copy Address");
-  wxButton *copyWifBtn = new wxButton(resTab, wxID_ANY, "Copy WIF");
-  wxButton *copyHexBtn = new wxButton(resTab, wxID_ANY, "Copy HEX");
-  wxButton *clearResBtn = new wxButton(resTab, wxID_ANY, "Clear");
+  wxButton *copyAddrBtn = new wxButton(resTab, ID_COPY_ADDRESS, "Copy Address");
+  wxButton *copyWifBtn = new wxButton(resTab, ID_COPY_WIF, "Copy WIF");
+  wxButton *copyHexBtn = new wxButton(resTab, ID_COPY_HEX, "Copy HEX");
+  wxButton *clearResBtn = new wxButton(resTab, ID_CLEAR_RESULTS, "Clear");
   resToolbar->Add(copyAddrBtn, 0, wxRIGHT, 4);
   resToolbar->Add(copyWifBtn, 0, wxRIGHT, 4);
   resToolbar->Add(copyHexBtn, 0, wxRIGHT, 12);
@@ -514,7 +542,7 @@ wxPanel *MainFrame::BuildRightResultsPanel(wxWindow *parent) {
   resToolbar->Add(clearResBtn, 0);
   rSizer->Add(resToolbar, 0, wxEXPAND | wxALL, 6);
 
-  m_resultsList = new wxListCtrl(resTab, wxID_ANY, wxDefaultPosition, wxDefaultSize,
+  m_resultsList = new wxListCtrl(resTab, ID_RESULTS_LIST, wxDefaultPosition, wxDefaultSize,
                                  wxLC_REPORT | wxLC_SINGLE_SEL | wxLC_HRULES);
   m_resultsList->AppendColumn("Time", wxLIST_FORMAT_LEFT, 72);
   m_resultsList->AppendColumn("Pattern", wxLIST_FORMAT_LEFT, 120);
@@ -544,7 +572,7 @@ wxPanel *MainFrame::BuildRightResultsPanel(wxWindow *parent) {
 
   wxBoxSizer *logBtns = new wxBoxSizer(wxHORIZONTAL);
   logBtns->AddStretchSpacer(1);
-  wxButton *clearLogBtn = new wxButton(logTab, wxID_ANY, "Clear Log");
+  wxButton *clearLogBtn = new wxButton(logTab, ID_CLEAR_LOG, "Clear Log");
   logBtns->Add(clearLogBtn, 0);
   lSizer->Add(logBtns, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, 6);
 
@@ -554,14 +582,7 @@ wxPanel *MainFrame::BuildRightResultsPanel(wxWindow *parent) {
   sizer->Add(m_rightNotebook, 1, wxEXPAND);
   panel->SetSizer(sizer);
 
-  // Bindings
-  m_maskKeysChk->Bind(wxEVT_CHECKBOX, &MainFrame::OnToggleMaskKeys, this);
-  copyAddrBtn->Bind(wxEVT_BUTTON, &MainFrame::OnCopySelectedAddress, this);
-  copyWifBtn->Bind(wxEVT_BUTTON, &MainFrame::OnCopySelectedWif, this);
-  copyHexBtn->Bind(wxEVT_BUTTON, &MainFrame::OnCopySelectedHex, this);
-  clearResBtn->Bind(wxEVT_BUTTON, &MainFrame::OnClearResults, this);
-  m_resultsList->Bind(wxEVT_LIST_ITEM_ACTIVATED, &MainFrame::OnResultActivated, this);
-  clearLogBtn->Bind(wxEVT_BUTTON, &MainFrame::OnClearLog, this);
+  // These controls are connected in the MainFrame event table.
 
   return panel;
 }
