@@ -42,6 +42,8 @@ public:
   ~MainFrame() override;
 
 private:
+  wxDECLARE_EVENT_TABLE();
+
   // UI construction
   void BuildMenuBar();
   void BuildLayout();
@@ -74,6 +76,10 @@ private:
   void OnClearLog(wxCommandEvent &evt);
   void OnOpenDifficultyGuide(wxCommandEvent &evt);
   void OnAbout(wxCommandEvent &evt);
+  void OnExit(wxCommandEvent &evt);
+  void OnOpenKeyPairTool(wxCommandEvent &evt);
+  void OnOpenInspectorTool(wxCommandEvent &evt);
+  void OnOpenReconstructTool(wxCommandEvent &evt);
   void OnClose(wxCloseEvent &evt);
 
   // Helpers

@@ -76,6 +76,19 @@ void CopyString(wxWindow *parent, const wxString &value, const wxString &label) 
 
 } // namespace
 
+wxBEGIN_EVENT_TABLE(MainFrame, wxFrame)
+  EVT_CLOSE(MainFrame::OnClose)
+  EVT_MENU(ID_LOAD_PATTERNS, MainFrame::OnImportPatterns)
+  EVT_MENU(ID_SAVE_PATTERNS, MainFrame::OnExportPatterns)
+  EVT_MENU(ID_CHOOSE_OUTPUT, MainFrame::OnBrowseOutput)
+  EVT_MENU(wxID_EXIT, MainFrame::OnExit)
+  EVT_MENU(ID_TOOL_KEYPAIR, MainFrame::OnOpenKeyPairTool)
+  EVT_MENU(ID_TOOL_INSPECT, MainFrame::OnOpenInspectorTool)
+  EVT_MENU(ID_TOOL_RECONSTRUCT, MainFrame::OnOpenReconstructTool)
+  EVT_MENU(ID_HELP_DIFFICULTY, MainFrame::OnOpenDifficultyGuide)
+  EVT_MENU(wxID_ABOUT, MainFrame::OnAbout)
+wxEND_EVENT_TABLE()
+
 // ----------------------------------------------------------------------------
 // MainFrame
 // ----------------------------------------------------------------------------
@@ -93,8 +106,6 @@ MainFrame::MainFrame(Secp256K1 *secp)
   BuildLayout();
   SetMinSize(wxSize(960, 620));
   Centre();
-
-  Bind(wxEVT_CLOSE_WINDOW, &MainFrame::OnClose, this);
 
   // Auto-load patterns.txt if present in current directory
   if (wxFileExists("patterns.txt")) {
@@ -144,15 +155,20 @@ void MainFrame::BuildMenuBar() {
 
   SetMenuBar(mb);
 
-  Bind(wxEVT_MENU, &MainFrame::OnImportPatterns, this, ID_LOAD_PATTERNS);
-  Bind(wxEVT_MENU, &MainFrame::OnExportPatterns, this, ID_SAVE_PATTERNS);
-  Bind(wxEVT_MENU, &MainFrame::OnBrowseOutput, this, ID_CHOOSE_OUTPUT);
-  Bind(wxEVT_MENU, [this](wxCommandEvent &) { Close(); }, wxID_EXIT);
-  Bind(wxEVT_MENU, [this](wxCommandEvent &) { ToolsDialog(this, m_secp, 0).ShowModal(); }, ID_TOOL_KEYPAIR);
-  Bind(wxEVT_MENU, [this](wxCommandEvent &) { ToolsDialog(this, m_secp, 1).ShowModal(); }, ID_TOOL_INSPECT);
-  Bind(wxEVT_MENU, [this](wxCommandEvent &) { ToolsDialog(this, m_secp, 2).ShowModal(); }, ID_TOOL_RECONSTRUCT);
-  Bind(wxEVT_MENU, &MainFrame::OnOpenDifficultyGuide, this, ID_HELP_DIFFICULTY);
-  Bind(wxEVT_MENU, &MainFrame::OnAbout, this, wxID_ABOUT);
+}
+
+void MainFrame::OnExit(wxCommandEvent &) { Close(); }
+
+void MainFrame::OnOpenKeyPairTool(wxCommandEvent &) {
+  ToolsDialog(this, m_secp, 0).ShowModal();
+}
+
+void MainFrame::OnOpenInspectorTool(wxCommandEvent &) {
+  ToolsDialog(this, m_secp, 1).ShowModal();
+}
+
+void MainFrame::OnOpenReconstructTool(wxCommandEvent &) {
+  ToolsDialog(this, m_secp, 2).ShowModal();
 }
 
 void MainFrame::BuildLayout() {
